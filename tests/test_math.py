@@ -74,6 +74,12 @@ def test_integrate_definite():
     assert ok("integrate", "x^2", point="0,3") == "9"
 
 
+def test_definite_integral_also_gives_antiderivative():
+    # eval: model aniqmas integralga chegara qo'shib yubordi — boshlang'ich funksiya ham ko'rinsin
+    r = compute("integrate", "x*exp(x)", point="0,1")
+    assert r["result"] == "1" and r["antiderivative"] == "(x - 1)*exp(x)"
+
+
 def test_integrate_improper_gauss():
     assert ok("integrate", "exp(-x^2)", point="-oo,oo") == "sqrt(pi)"
 

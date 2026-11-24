@@ -143,6 +143,13 @@ async def test_write_creates_parents(call, ws):
     assert (ws / "yangi" / "ichki" / "a.py").read_text(encoding="utf-8") == "print('oʻ')\n"
 
 
+@pytest.mark.parametrize("name, hint", [("h.docx", "word_write"), ("j.xlsx", "excel_write"), ("r.png", "run_python")])
+async def test_write_file_refuses_binary_office_formats(call, ws, name, hint):
+    r = await call("write_file", path=name, content="oddiy matn")
+    assert not r.ok and hint in r.output
+    assert not (ws / name).exists()
+
+
 async def test_write_outside_refused(call, tmp_path):
     r = await call("write_file", path=str(tmp_path / "tashqi.txt"), content="x")
     assert not r.ok and "Ruxsat" in r.output

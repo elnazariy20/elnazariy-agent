@@ -99,6 +99,31 @@ def _normalize_plain(s: str) -> str:
     return re.sub(r"(?<=[A-Za-z" + OKINA + r"])['’`ʼ](?=[A-Za-z])", TUTUQ, s)
 
 
+_TURKISH = set("ışğüöçİŞĞÜÖÇ")
+_UZ_CYR = set("ўқғҳЎҚҒҲ")
+_EN_COMMON = {"the", "and", "you", "i", "am", "can", "with", "for", "help", "your", "is", "are", "this",
+              "that", "to", "of", "it", "assistant", "here", "sorry", "today", "what", "please", "still"}
+_UZ_COMMON = {"va", "men", "siz", "sizga", "uchun", "bilan", "bu", "ham", "bor", "yoʻq", "qilish", "boʻyicha",
+              "natija", "yordam", "kerak", "mumkin", "emas", "edi", "qildim", "faylda", "papkada"}
+
+
+def looks_uzbek(text: str) -> bool:
+    """Javob o'zbekcha ekanini taxminlaydi (kod bloklari hisobga olinmaydi). Qisqa matn — True."""
+    plain = _CODE.sub(" ", normalize_uz(text))
+    words = re.findall(r"[^\W\d_]+(?:[ʻʼ'][^\W\d_]+)*", plain.lower())
+    if len(words) < 4:
+        return True
+    if sum(ch in _TURKISH for ch in plain) >= 2:
+        return False
+    cyr = sum("а" <= ch <= "я" or ch in "ёўқғҳ" for ch in plain.lower())
+    letters = sum(ch.isalpha() for ch in plain) or 1
+    if cyr / letters > 0.3:
+        return any(ch in _UZ_CYR for ch in plain)
+    en = sum(w in _EN_COMMON for w in words)
+    uz = sum(w in _UZ_COMMON for w in words)
+    return not (en / len(words) > 0.15 and uz == 0)
+
+
 def normalize_uz(text: str) -> str:
     """o' → oʻ, g' → gʻ, so'z ichidagi apostrof → ʼ. Kod bloklariga tegilmaydi."""
     parts = _CODE.split(text)

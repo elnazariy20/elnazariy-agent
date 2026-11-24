@@ -14,9 +14,11 @@ from elnazariy.agent.events import Done, Error, Event, TextDelta, Thinking, Tool
 from elnazariy.config import Settings
 from elnazariy.llm.ollama import OllamaUnavailable
 from elnazariy.tools.registry import Registry, ToolContext
-from elnazariy.tools.uzbek import normalize_uz
+from elnazariy.tools.uzbek import looks_uzbek, normalize_uz
 
 Emit = Callable[[Event], Awaitable[None]]
+RETRY_UZ = ("Javobing oʻzbek tilida emas. Xuddi shu javobni faqat oʻzbek tilida (lotin yozuvida) qayta yoz. "
+            "Bilmagan narsangni uydirma.")
 
 
 class Agent:
@@ -81,6 +83,7 @@ class Agent:
     async def _loop(self, user_text: str, ctx: ToolContext, emit: Emit) -> None:
         self.history.append({"role": "user", "content": user_text})
         max_steps = self.settings.max_steps
+        retry_at: int | None = None  # til tuzatish so'rovi qo'shilgan joy (bir martalik)
         for _ in range(max_steps):
             messages = [{"role": "system", "content": self.system_prompt()}, *self.trim(self.history)]
             text, calls = "", []
@@ -94,6 +97,13 @@ class Agent:
 
             if not calls:
                 final = normalize_uz(text.strip())
+                if retry_at is None and not looks_uzbek(final):
+                    # eval: kichik model ba'zan turkcha/inglizcha uydiradi — bir marta o'zbekcha qayta yozdiramiz
+                    retry_at = len(self.history)
+                    self.history += [{"role": "assistant", "content": final}, {"role": "user", "content": RETRY_UZ}]
+                    continue
+                if retry_at is not None:
+                    del self.history[retry_at:retry_at + 2]  # rad etilgan javob va tuzatish so'rovi tarixda qolmaydi
                 self.history.append({"role": "assistant", "content": final})
                 await emit(Done(final))
                 return

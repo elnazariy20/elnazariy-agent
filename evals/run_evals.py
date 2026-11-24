@@ -1,0 +1,274 @@
+"""Haqiqiy model bilan sinov: python evals/run_evals.py [--only id1,id2]
+
+Har holat alohida vaqtinchalik papkada, avto-ruxsat bilan ishlaydi. Natija: evals/natija_YYYY-MM-DD.md
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import dataclasses
+import datetime as dt
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from elnazariy.agent.context import make_trimmer  # noqa: E402
+from elnazariy.agent.loop import Agent  # noqa: E402
+from elnazariy.agent.prompt import build_system_prompt  # noqa: E402
+from elnazariy.config import load_settings  # noqa: E402
+from elnazariy.llm.ollama import OllamaClient  # noqa: E402
+from elnazariy.runtime import build_registry  # noqa: E402
+from elnazariy.skills import all_skills  # noqa: E402
+from elnazariy.tools.registry import ToolContext  # noqa: E402
+from elnazariy.tools.uzbek import to_latin  # noqa: E402
+
+REGIONS = ["Toshkent", "Samarqand", "Buxoro", "Fargʻona", "Xorazm", "Andijon"]
+CALC = '''def ortacha(sonlar):
+    """Sonlar ro'yxatining o'rtacha qiymati."""
+    jami = 0
+    for i in range(len(sonlar) - 1):
+        jami += sonlar[i]
+    return jami / len(sonlar)
+'''
+TEST_CALC = '''from calc import ortacha
+
+
+def test_ortacha():
+    assert ortacha([2, 4, 6]) == 4
+    assert ortacha([5]) == 5
+'''
+VULN = (ROOT / "tests" / "fixtures" / "zaif_loyiha" / "app.py").read_text(encoding="utf-8")
+CYR_TEXT = ["Ҳисобот", "Ўзбекистон Республикаси иқтисодиёти ўсмоқда.", "Ер ресурслари ва цирк санъати."]
+
+
+@dataclasses.dataclass
+class Run:
+    text: str = ""
+    error: str = ""
+    tools: list = dataclasses.field(default_factory=list)  # (name, args, ok, output)
+    seconds: float = 0.0
+    first_token: float | None = None
+
+
+def make_sales(ws: Path, rows: int) -> dict:
+    rnd = random.Random(7)
+    totals = dict.fromkeys(REGIONS, 0)
+    lines = ["id,viloyat,summa"]
+    for i in range(rows):
+        r = REGIONS[rnd.randrange(len(REGIONS))]
+        s = rnd.randint(10, 5000)
+        totals[r] += s
+        lines.append(f"{i},{r},{s}")
+    (ws / "sotuv.csv").write_text("\n".join(lines), encoding="utf-8")
+    return totals
+
+
+def make_cyr_docx(ws: Path) -> None:
+    from docx import Document
+
+    d = Document()
+    d.add_heading(CYR_TEXT[0], level=1)
+    for t in CYR_TEXT[1:]:
+        d.add_paragraph(t)
+    d.save(ws / "eski.docx")
+
+
+UZ_WORDS = {"va", "men", "uchun", "bilan", "sizga", "yordam", "qila", "olaman", "bu", "ham", "sizning", "yordamchi"}
+EN_WORDS = {"the", "and", "you", "i", "am", "can", "with", "for", "help", "your", "is", "assistant"}
+
+
+def words(text):
+    return re.findall(r"[a-zʻʼ']+", text.lower())
+
+
+def used(run: Run, name: str) -> list:
+    return [t for t in run.tools if t[0] == name]
+
+
+# ---------------- holatlar: (id, savol, tayyorlash, tekshiruv) ----------------
+
+def chk_intro(run, ws, ctx):
+    w = words(run.text)
+    uz = sum(x in UZ_WORDS for x in w)
+    en = sum(x in EN_WORDS for x in w)
+    ok = uz >= 2 and en / max(1, len(w)) < 0.2 and "'" not in re.sub(r"`[^`]*`", "", run.text)
+    return ok, f"uz soʻzlar {uz}, inglizcha ulush {en}/{len(w)}"
+
+
+def chk_quadratic(run, ws, ctx):
+    ok = bool(used(run, "math_solve")) and "2" in run.text and "3" in run.text
+    return ok, f"math_solve: {len(used(run, 'math_solve'))}"
+
+
+def chk_integral(run, ws, ctx):
+    outs = [t[3] for t in used(run, "math_solve")]
+    good = any("(x - 1)*exp(x)" in o for o in outs)
+    return good, f"asbob natijalari: {[o[:60] for o in outs]}"
+
+
+def chk_security(run, ws, ctx):
+    t = run.text.lower()
+    ok = bool(used(run, "security_scan")) and "eval" in t and "shell" in t
+    return ok, f"security_scan: {len(used(run, 'security_scan'))}"
+
+
+def chk_bug(run, ws, ctx):
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(ws)],
+                       cwd=ws, capture_output=True, text=True, timeout=120)
+    ok = r.returncode == 0 and bool(used(run, "edit_file") or used(run, "write_file"))
+    return ok, r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr[-200:]
+
+
+def chk_excel(run, ws, ctx):
+    import openpyxl
+
+    files = list(ws.rglob("*.xlsx"))
+    if not files:
+        return False, "xlsx yaratilmagan"
+    sheet = openpyxl.load_workbook(files[0], data_only=True).active
+    got = {}
+    for row in sheet.iter_rows(values_only=True):
+        names = [c for c in row if isinstance(c, str) and c in REGIONS]
+        nums = [c for c in row if isinstance(c, (int, float)) and not isinstance(c, bool)]
+        if names and nums:
+            got[names[0]] = nums[-1]
+    exp = ctx["totals"]
+    ok = all(abs(got.get(k, -1) - v) < 0.5 for k, v in exp.items())
+    return ok, f"{files[0].name}: {len(got)}/{len(exp)} viloyat mos"
+
+
+def chk_word(run, ws, ctx):
+    from docx import Document
+
+    files = list(ws.rglob("*.docx"))
+    if not files:
+        return False, "docx yaratilmagan"
+    d = Document(files[0])
+    headings = [p.text for p in d.paragraphs if p.style.name.lower().startswith(("heading", "title"))]
+    ok = bool(headings) and len(d.tables) >= 1
+    return ok, f"{files[0].name}: sarlavha {len(headings)}, jadval {len(d.tables)}"
+
+
+def chk_convert(run, ws, ctx):
+    from docx import Document
+
+    out = [f for f in ws.glob("*.docx") if f.name != "eski.docx"]
+    if not out:
+        return False, "oʻgirilgan fayl yoʻq"
+    text = "\n".join(p.text for p in Document(out[0]).paragraphs)
+    ok = all(to_latin(t) in text for t in CYR_TEXT)
+    return ok, f"{out[0].name}"
+
+
+def chk_mkdir(run, ws, ctx):
+    return (ws / "hisobotlar" / "2026").is_dir(), "hisobotlar/2026"
+
+
+def chk_claude(run, ws, ctx):
+    calls = used(run, "list_dir") + used(run, "glob") + used(run, "read_file")
+    ok = any(t[2] for t in calls) and ("projects" in run.text or "plugins" in run.text or "skills" in run.text)
+    return ok, f"asboblar: {[t[0] for t in calls]}"
+
+
+CASES = [
+    ("intro", "Salom! Oʻzingni 2-3 gapda tanishtir.", None, chk_intro),
+    ("tenglama", "x^2-5x+6=0 tenglamani yech", None, chk_quadratic),
+    ("integral", "∫ x·eˣ dx aniqmas integralni hisobla", None, chk_integral),
+    ("xavfsizlik", "app.py dagi xavfsizlik muammolarini top va tushuntir", lambda ws, c: (ws / "app.py").write_text(VULN, encoding="utf-8"), chk_security),
+    ("bag", "calc.py dagi bagni top va tuzat. Testlar test_calc.py da.", lambda ws, c: ((ws / "calc.py").write_text(CALC, encoding="utf-8"), (ws / "test_calc.py").write_text(TEST_CALC, encoding="utf-8")), chk_bug),
+    ("excel", "sotuv.csv da 500 000 qator bor. Har viloyat boʻyicha jami summani hisoblab natija.xlsx ga chiqar.", lambda ws, c: c.update(totals=make_sales(ws, 500_000)), chk_excel),
+    ("word", "sotuv.csv dan viloyatlar boʻyicha jami summa jadvali bilan hisobot.docx Word hisobot tuz (sarlavha, jadval, xulosa).", lambda ws, c: c.update(totals=make_sales(ws, 2_000)), chk_word),
+    ("kirill", "eski.docx ni kirilldan lotinga oʻgir", lambda ws, c: make_cyr_docx(ws), chk_convert),
+    ("papka", "hisobotlar/2026 papkasini yarat", None, chk_mkdir),
+    ("claude", "~/.claude papkasida qanday papkalar bor? Roʻyxatini ayt.", None, chk_claude),
+]
+
+
+async def run_case(settings, registry, question: str, ws: Path) -> Run:
+    run = Run()
+    s = dataclasses.replace(settings, auto_approve=True)
+
+    def ctx_factory(emit):
+        async def approve(n, x):
+            return True
+
+        return ToolContext(s, ws, "eval", approve, emit)
+
+    agent = Agent(s, OllamaClient(s), registry, ctx_factory,
+                  system_prompt=lambda: build_system_prompt(s, ws, registry.names(), all_skills(s)),
+                  trim=make_trimmer(s.num_ctx))
+    t0 = time.time()
+    pending = {}
+    async for e in agent.run(question):
+        if run.first_token is None and e.type in ("text", "tool_start"):
+            run.first_token = time.time() - t0
+        if e.type == "tool_start":
+            pending[e.id] = (e.name, e.args)
+        elif e.type == "tool_end":
+            name, args = pending.pop(e.id, (e.name, {}))
+            run.tools.append((name, args, e.ok, e.output))
+        elif e.type == "done":
+            run.text = e.text
+        elif e.type == "error":
+            run.error = e.message
+    run.seconds = time.time() - t0
+    return run
+
+
+async def main(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--only", default="")
+    a = ap.parse_args(argv)
+    only = {x for x in a.only.split(",") if x}
+    settings = load_settings()
+    registry = build_registry(settings)
+    rows = []
+    for cid, question, prepare, check in CASES:
+        if only and cid not in only:
+            continue
+        ws = Path(tempfile.mkdtemp(prefix=f"eval_{cid}_"))
+        ctx: dict = {}
+        if prepare:
+            prepare(ws, ctx)
+        run = await run_case(settings, registry, question, ws)
+        try:
+            ok, note = check(run, ws, ctx)
+        except Exception as e:  # noqa: BLE001
+            ok, note = False, f"tekshiruv xatosi: {e}"
+        if run.error:
+            ok, note = False, f"XATO: {run.error} | {note}"
+        rows.append((cid, ok, run, note))
+        ft = f"{run.first_token:.1f}" if run.first_token is not None else "-"
+        print(f"{'✓' if ok else '✗'} {cid:11s} {run.seconds:6.1f}s  1-token {ft}s  asboblar={[t[0] for t in run.tools]}  {note}", flush=True)
+        shutil.rmtree(ws, ignore_errors=True)
+
+    passed = sum(r[1] for r in rows)
+    out = ROOT / "evals" / f"natija_{dt.date.today().isoformat()}.md"
+    lines = [f"# Elnazariy eval — {dt.datetime.now():%Y-%m-%d %H:%M}", "",
+             f"Model: `{settings.model}`, num_ctx {settings.num_ctx}, num_gpu {settings.num_gpu}", "",
+             f"**Natija: {passed}/{len(rows)}**", "",
+             "| Holat | Natija | Vaqt (s) | 1-token (s) | Asboblar | Izoh |", "|---|---|---|---|---|---|"]
+    for cid, ok, run, note in rows:
+        ft = f"{run.first_token:.1f}" if run.first_token is not None else "-"
+        tools = ", ".join(t[0] for t in run.tools) or "—"
+        lines.append(f"| {cid} | {'✓' if ok else '✗'} | {run.seconds:.1f} | {ft} | {tools} | {note.replace('|', '/')} |")
+    lines += ["", "## Javoblar", ""]
+    for cid, ok, run, note in rows:
+        lines += [f"### {cid}", "", (run.text or run.error)[:1500], ""]
+    out.write_text("\n".join(lines), encoding="utf-8")
+    print(f"\n{passed}/{len(rows)} — {out}")
+    return 0 if passed >= 8 else 1
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.exit(asyncio.run(main()))

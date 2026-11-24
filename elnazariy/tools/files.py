@@ -11,6 +11,11 @@ from elnazariy.tools.registry import ToolResult, tool
 
 IGNORED_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".superpowers"}
 MAX_RESULTS = 200
+BINARY_HINTS = {
+    ".docx": "word_write", ".doc": "word_write",
+    ".xlsx": "excel_write yoki data_export", ".xlsm": "excel_write", ".xls": "excel_write",
+    **{ext: "run_python (masalan matplotlib/PIL bilan)" for ext in (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".pdf", ".pptx", ".zip")},
+}
 LINE_CUT = 500  # bitta qator modelga 500 belgidan oshmasin
 
 
@@ -214,6 +219,9 @@ def grep(ctx, pattern: str, path: str = ".", glob: str = "*", ignore_case: bool 
 )
 def write_file(ctx, path: str, content: str) -> ToolResult:
     p = resolve_path(path, ctx.workspace, write=True)
+    hint = BINARY_HINTS.get(p.suffix.lower())
+    if hint:  # eval: model .docx ni oddiy matn qilib yozib, faylni buzdi
+        return ToolResult(False, f"{p.suffix} — binar format, write_file bilan yozib boʻlmaydi. {hint} ishlat.")
     if p.is_dir():
         return ToolResult(False, f"Bu papka: {path}")
     existed = p.exists()

@@ -46,6 +46,21 @@ def test_latin_to_cyrillic(lat, cyr):
     assert to_cyrillic(lat) == cyr
 
 
+@pytest.mark.parametrize("text, expected", [
+    ("Salom! Men sizga yordam bera olaman va fayllar bilan ishlayman.", True),
+    ("Natija: **x = 2** va **x = 3**.\n```python\nprint('hello world, this is code')\n```", True),
+    ("Görüntülerin yüklenmesi için bir sorun var. Lütfen sayfayı yenileyin.", False),
+    ("Hello! I am an assistant and I can help you with your files today.", False),
+    ("Привет, я помощник и могу помочь вам с файлами сегодня.", False),
+    ("| Viloyat | Summa |\n|---|---|\n| Toshkent | 130 |", True),
+    ("42", True),
+])
+def test_looks_uzbek(text, expected):
+    from elnazariy.tools.uzbek import looks_uzbek
+
+    assert looks_uzbek(text) is expected
+
+
 def test_normalize_apostrophes():
     assert normalize_uz("o'quvchi g'oya O‘zbek g`alla") == "oʻquvchi gʻoya Oʻzbek gʻalla"
     assert normalize_uz("ma'no va san'at") == "maʼno va sanʼat"

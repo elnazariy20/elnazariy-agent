@@ -65,6 +65,25 @@ async def test_final_text_is_normalized(settings, ws, registry):
     assert agent.history[-1]["content"] == "oʻzbek gʻoya"
 
 
+async def test_non_uzbek_answer_is_rewritten_once(settings, ws, registry):
+    # eval: model to'satdan turkcha uydirma javob berdi
+    llm = FakeLLM([say("Görüntülerin yüklenmesi için bir sorun var. Lütfen sayfayı yenileyin."),
+                   say("Papkada projects va plugins bor.")])
+    agent = make_agent(settings, ws, llm, registry)
+    events = await run(agent, "papkada nima bor?")
+    assert events[-1].text == "Papkada projects va plugins bor."
+    assert "oʻzbek" in llm.requests[1][0][-1]["content"].lower()  # tuzatish so'rovi yuborildi
+    assert [m["role"] for m in agent.history] == ["user", "assistant"]  # tarix toza
+    assert agent.history[-1]["content"] == "Papkada projects va plugins bor."
+
+
+async def test_language_retry_only_once(settings, ws, registry):
+    llm = FakeLLM([say("Hello, I can help you with your files today."), say("Sorry, still English answer here.")])
+    agent = make_agent(settings, ws, llm, registry)
+    events = await run(agent, "x")
+    assert isinstance(events[-1], Done) and len(llm.requests) == 2
+
+
 async def test_unknown_tool_fed_back_and_loop_continues(settings, ws, registry):
     llm = FakeLLM([call_tool("yoq_asbob", {}), say("Kechirasiz, boshqa yo'l bilan qildim")])
     agent = make_agent(settings, ws, llm, registry)

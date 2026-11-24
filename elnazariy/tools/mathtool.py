@@ -157,6 +157,10 @@ def _compute(task: str, expr: str, var: str, point: str | None, order: int, digi
         res = sp.integrate(e, (x, *_bounds(point))) if point else sp.integrate(e, x)
         if isinstance(res, sp.Integral):
             out["approx"] = str(sp.N(res, digits)) if point else "yopiq koʻrinishdagi integral topilmadi"
+        if point:  # model aniqmas integralga ham chegara qo'shib yuborishi mumkin — boshlang'ich funksiya ham bo'lsin
+            anti = sp.integrate(e, x)
+            if not isinstance(anti, sp.Integral):
+                out["antiderivative"] = str(anti)
     elif task == "limit":
         p, direction = (point or "0").strip(), "+-"
         if p.endswith(("+", "-")) and len(p) > 1:
@@ -254,6 +258,8 @@ async def math_solve(
     lines = [f"Natija: {r['result']}"]
     if r.get("approx"):
         lines.append(f"Taqriban: {r['approx']}")
+    if r.get("antiderivative"):
+        lines.append(f"Boshlangʻich funksiya (aniqmas integral): {r['antiderivative']} + C")
     if r.get("check"):
         lines.append(f"Tekshiruv: {r['check']}")
     if r.get("latex"):
