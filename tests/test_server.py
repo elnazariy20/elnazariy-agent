@@ -281,6 +281,35 @@ def test_models_endpoint_ollama_down(env, settings):
     assert r.status_code == 200 and r.json()["models"] == [] and "Ollama" in r.json()["error"]
 
 
+def test_mcp_status_without_manager(env):
+    client, _, _ = env
+    assert client.get("/api/mcp/status").json() == {}
+
+
+def test_mcp_manager_lifecycle_and_status(settings, tmp_path):
+    from elnazariy.runtime import default_agent_factory
+
+    calls = []
+
+    class FakeMcp:
+        async def start(self, timeout=30):
+            calls.append("start")
+
+        async def stop(self):
+            calls.append("stop")
+
+        def status(self):
+            return {"blender": "ulangan"}
+
+    registry = Registry()
+    app = create_app(settings, SessionStore(tmp_path / "m.db"), default_agent_factory(settings, registry),
+                     registry=registry, mcp=FakeMcp())
+    with LocalClient(app, base_url="http://127.0.0.1:8765") as client:
+        assert calls == ["start"]
+        assert client.get("/api/mcp/status").json() == {"blender": "ulangan"}
+    assert calls == ["start", "stop"]
+
+
 def test_focus_broadcast(env, ws_dir):
     client, _, _ = env
     sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "terminal"}).json()["id"]
@@ -324,5 +353,6 @@ def test_build_registry_has_all_builtin_tools(settings):
     expected = {"read_file", "list_dir", "glob", "grep", "write_file", "edit_file", "make_dir", "run_command",
                 "math_solve", "lint", "security_scan", "deps_audit", "run_tests", "run_python", "data_query",
                 "data_profile", "data_export", "excel_read", "excel_write", "word_read", "word_write", "word_edit",
-                "uz_convert", "word_convert", "excel_convert", "todo", "delegate", "remember", "load_skill"}
+                "uz_convert", "word_convert", "excel_convert", "todo", "delegate", "remember", "load_skill",
+                "index_folder", "search_docs"}
     assert expected <= names

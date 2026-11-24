@@ -185,8 +185,20 @@ def _tool_source(spec) -> str:
     return "plagin" if module.startswith("elnazariy_plugin_") else "ichki"
 
 
-def create_app(settings: Settings, store: SessionStore, agent_factory, registry=None) -> FastAPI:
-    app = FastAPI(title="Elnazariy", version=__version__)
+def create_app(settings: Settings, store: SessionStore, agent_factory, registry=None, mcp=None) -> FastAPI:
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        if mcp is not None:
+            await mcp.start()
+        try:
+            yield
+        finally:
+            if mcp is not None:
+                await mcp.stop()
+
+    app = FastAPI(title="Elnazariy", version=__version__, lifespan=lifespan)
     hub = Hub(settings, store, agent_factory)
     registry = registry or build_registry(settings)
     app.state.hub = hub
@@ -274,6 +286,10 @@ def create_app(settings: Settings, store: SessionStore, agent_factory, registry=
     def get_mcp():
         f = settings.home / "mcp.json"
         return {"text": f.read_text(encoding="utf-8") if f.is_file() else EMPTY_MCP}
+
+    @app.get("/api/mcp/status")
+    def mcp_status():
+        return mcp.status() if mcp is not None else {}
 
     @app.put("/api/mcp")
     def put_mcp(body: dict):
