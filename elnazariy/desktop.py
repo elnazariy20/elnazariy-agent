@@ -111,3 +111,21 @@ def run_desktop(base_url: str, session_id: str | None, home: Path) -> bool:
     finally:
         release_lock(lock)
     return True
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    from elnazariy.config import load_settings
+
+    p = argparse.ArgumentParser(prog="elnazariy-desktop")
+    p.add_argument("--base", default=None)
+    p.add_argument("--session", default=None)
+    a = p.parse_args(argv)
+    settings = load_settings()
+    run_desktop(a.base or f"http://127.0.0.1:{settings.port}", a.session, settings.home)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
