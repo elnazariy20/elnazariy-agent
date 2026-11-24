@@ -1,0 +1,184 @@
+import datetime as dt
+
+import openpyxl
+import pytest
+from docx import Document
+
+from elnazariy.tools import data, office
+from elnazariy.tools.registry import Registry, ToolContext, collect_tools
+
+
+@pytest.fixture
+def ws(tmp_path):
+    w = tmp_path / "ish"
+    w.mkdir()
+    return w
+
+
+@pytest.fixture
+def call(settings, ws):
+    reg = Registry()
+    for mod in (office, data):
+        for fn in collect_tools(mod):
+            reg.add(fn)
+    settings.auto_approve = True
+
+    async def approve(n, s):
+        return True
+
+    async def emit(e):
+        pass
+
+    ctx = ToolContext(settings=settings, workspace=ws, session_id="s", approve=approve, emit=emit)
+
+    async def _call(name, **args):
+        return await reg.call(name, args, ctx)
+
+    return _call
+
+
+# ---------- Excel ----------
+
+async def test_excel_write_10k_rows_roundtrip(call, ws):
+    rows = [["id", "ism", "summa"]] + [[i, f"Mijoz {i}", i * 1.5] for i in range(10_000)]
+    r = await call("excel_write", path="katta.xlsx", sheet="Maʼlumot", data=rows)
+    assert r.ok, r.output
+    assert r.files == ["katta.xlsx"]
+    wb = openpyxl.load_workbook(ws / "katta.xlsx")
+    sh = wb["Maʼlumot"]
+    assert sh.max_row == 10_001
+    assert sh["C10001"].value == 9999 * 1.5
+    assert sh["A1"].font.bold
+    assert sh.freeze_panes == "A2"
+    assert sh.auto_filter.ref == "A1:C10001"
+
+
+async def test_excel_types(call, ws):
+    rows = [["kod", "son", "sana", "foiz", "matn"], ["007", "1234.5", "2026-11-24", "12", "oʻzbek ш"]]
+    await call("excel_write", path="t.xlsx", sheet="S", data=rows)
+    sh = openpyxl.load_workbook(ws / "t.xlsx")["S"]
+    assert sh["A2"].value == "007"  # boshidagi nol saqlanadi
+    assert sh["B2"].value == 1234.5
+    assert sh["C2"].value == dt.datetime(2026, 11, 24)
+    assert sh["D2"].value == 12
+    assert sh["E2"].value == "oʻzbek ш"
+
+
+async def test_excel_formulas_and_widths(call, ws):
+    rows = [["narx", "soni", "jami"], [10, 3, None], [5, 4, None]]
+    r = await call(
+        "excel_write", path="f.xlsx", sheet="S", data=rows,
+        formulas={"C2": "=A2*B2", "C3": "=A3*B3", "C4": "=SUM(C2:C3)"}, col_widths={"A": 20},
+    )
+    assert r.ok
+    sh = openpyxl.load_workbook(ws / "f.xlsx")["S"]
+    assert sh["C4"].value == "=SUM(C2:C3)"
+    assert sh.column_dimensions["A"].width == 20
+
+
+async def test_excel_write_into_existing_keeps_other_sheets(call, ws):
+    await call("excel_write", path="m.xlsx", sheet="Bir", data=[["a"], [1]])
+    await call("excel_write", path="m.xlsx", sheet="Ikki", data=[["b"], [2]])
+    wb = openpyxl.load_workbook(ws / "m.xlsx")
+    assert wb.sheetnames == ["Bir", "Ikki"]
+
+
+async def test_excel_bad_formula_rejected(call):
+    r = await call("excel_write", path="x.xlsx", sheet="S", data=[["a"]], formulas={"A2": "SUM(A1)"})
+    assert not r.ok and "=" in r.output
+
+
+async def test_excel_read(call, ws):
+    wb = openpyxl.Workbook()
+    sh = wb.active
+    sh.title = "Natija"
+    sh.append(["ism", "ball"])
+    sh.append(["Ali", 90])
+    sh["C2"] = "=B2*2"
+    wb.create_sheet("Boshqa")
+    wb.save(ws / "r.xlsx")
+    r = await call("excel_read", path="r.xlsx")
+    assert r.ok
+    assert "Natija" in r.output and "Boshqa" in r.output
+    assert "Ali" in r.output and "90" in r.output
+    assert "=B2*2" in r.output
+    r2 = await call("excel_read", path="r.xlsx", range="A2:B2")
+    assert "Ali" in r2.output and "ism" not in r2.output
+
+
+async def test_data_export_xlsx_is_styled(call, ws):
+    (ws / "s.csv").write_text("r,s\nA,1\n", encoding="utf-8")
+    await call("data_export", sql="SELECT * FROM 's.csv'", out_path="o.xlsx")
+    sh = openpyxl.load_workbook(ws / "o.xlsx").active
+    assert sh["A1"].font.bold and sh.freeze_panes == "A2"
+
+
+# ---------- Word ----------
+
+BLOCKS = [
+    {"type": "heading", "text": "Yillik hisobot", "level": 0},
+    {"type": "heading", "text": "1. Kirish", "level": 1},
+    {"type": "paragraph", "text": "Bu hisobot oʻzbek tilida. Ўзбекча ҳам бор.", "align": "justify"},
+    {"type": "paragraph", "text": "Muhim xulosa", "bold": True},
+    {"type": "bullets", "items": ["birinchi", "ikkinchi"]},
+    {"type": "numbered", "items": ["qadam bir", "qadam ikki"]},
+    {"type": "table", "rows": [["Viloyat", "Summa"], ["Toshkent", "150"], ["Samarqand", "90"]], "header": True},
+    {"type": "page_break"},
+    {"type": "heading", "text": "2. Xulosa", "level": 1},
+]
+
+
+async def test_word_write_and_read(call, ws):
+    r = await call("word_write", path="hisobot/h.docx", blocks=BLOCKS)
+    assert r.ok, r.output
+    assert r.files == ["hisobot/h.docx"]
+    r = await call("word_read", path="hisobot/h.docx")
+    out = r.output
+    assert "# 1. Kirish" in out and "Ўзбекча ҳам бор" in out
+    assert "- birinchi" in out and "1. qadam bir" in out
+    assert "| Viloyat | Summa |" in out and "| Toshkent | 150 |" in out
+    # tartib saqlanadi: jadval xulosadan oldin
+    assert out.index("Toshkent") < out.index("2. Xulosa")
+
+
+async def test_word_default_font_uzbek_standard(call, ws):
+    await call("word_write", path="f.docx", blocks=[{"type": "paragraph", "text": "a"}])
+    st = Document(ws / "f.docx").styles["Normal"]
+    assert st.font.name == "Times New Roman" and st.font.size.pt == 14
+    assert st.paragraph_format.line_spacing == 1.5
+
+
+async def test_word_append(call, ws):
+    await call("word_write", path="a.docx", blocks=[{"type": "paragraph", "text": "birinchi"}])
+    await call("word_write", path="a.docx", blocks=[{"type": "paragraph", "text": "ikkinchi"}], append=True)
+    texts = [p.text for p in Document(ws / "a.docx").paragraphs]
+    assert "birinchi" in texts and "ikkinchi" in texts
+
+
+async def test_word_bad_block(call):
+    r = await call("word_write", path="b.docx", blocks=[{"type": "yoq"}])
+    assert not r.ok and "yoq" in r.output
+
+
+async def test_word_edit_across_runs_keeps_bold(call, ws):
+    d = Document()
+    p = d.add_paragraph("Hurmatli ")
+    b = p.add_run("Ali Va")
+    b.bold = True
+    p.add_run("liyev, salom")
+    d.add_table(rows=1, cols=1).cell(0, 0).text = "Ali Valiyev jadvalda"
+    d.save(ws / "e.docx")
+    r = await call("word_edit", path="e.docx", old="Ali Valiyev", new="Vali Aliyev")
+    assert r.ok and "2" in r.output
+    d2 = Document(ws / "e.docx")
+    para = d2.paragraphs[0]
+    assert para.text == "Hurmatli Vali Aliyev, salom"
+    bold_text = "".join(r.text for r in para.runs if r.bold)
+    assert bold_text == "Vali Aliyev"
+    assert d2.tables[0].cell(0, 0).text == "Vali Aliyev jadvalda"
+
+
+async def test_word_edit_not_found(call, ws):
+    Document().save(ws / "n.docx")
+    r = await call("word_edit", path="n.docx", old="yoq", new="x")
+    assert not r.ok and "topilmadi" in r.output

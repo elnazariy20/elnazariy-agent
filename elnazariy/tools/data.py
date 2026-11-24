@@ -200,7 +200,11 @@ def data_export(ctx, sql: str, out_path: str) -> ToolResult:
         return ToolResult(False, f"Natija {len(df)} qator — Excel sigʻdira olmaydi (maks {EXCEL_MAX_ROWS}). .csv yoki .parquet ishlat.")
     out.parent.mkdir(parents=True, exist_ok=True)
     if ext == ".xlsx":
-        df.to_excel(out, index=False)
+        from elnazariy.tools.office import write_dataframe_xlsx
+
+        if out.exists():
+            out.unlink()  # eksport har doim yangi fayl
+        write_dataframe_xlsx(df, out)
     elif ext == ".csv":
         df.to_csv(out, index=False, encoding="utf-8-sig")
     else:
