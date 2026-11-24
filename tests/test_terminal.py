@@ -1,0 +1,94 @@
+from rich.console import Console
+
+from elnazariy.client.terminal import HELP, Renderer, parse_command
+
+
+def make():
+    con = Console(record=True, width=100, force_terminal=False, color_system=None)
+    return Renderer(con), con
+
+
+def text(con):
+    return con.export_text()
+
+
+def test_tool_start_line():
+    r, con = make()
+    r.handle({"type": "tool_start", "id": "1", "name": "read_file", "args": {"path": "a.py", "offset": 1}})
+    assert "⏺ read_file(a.py, 1)" in text(con)
+
+
+def test_tool_end_shows_three_lines_and_more():
+    r, con = make()
+    r.handle({"type": "tool_end", "id": "1", "name": "x", "ok": True,
+              "output": "q1\nq2\nq3\nq4\nq5", "files": []})
+    out = text(con)
+    assert "q1" in out and "q3" in out and "q4" not in out and "+2 qator" in out
+
+
+def test_tool_end_failure_mark_and_files():
+    r, con = make()
+    r.handle({"type": "tool_end", "id": "1", "name": "x", "ok": False, "output": "Xato: yomon", "files": []})
+    r.handle({"type": "tool_end", "id": "2", "name": "y", "ok": True, "output": "ok", "files": ["hisobot/a.xlsx"]})
+    out = text(con)
+    assert "✗ Xato: yomon" in out and "hisobot/a.xlsx" in out
+
+
+def test_todo_rendering():
+    r, con = make()
+    r.handle({"type": "todo", "items": [
+        {"text": "oʻqish", "status": "bajarildi"},
+        {"text": "tuzatish", "status": "bajarilmoqda"},
+        {"text": "tekshirish", "status": "kutilmoqda"},
+    ]})
+    out = text(con)
+    assert "☑ oʻqish" in out and "◐ tuzatish" in out and "☐ tekshirish" in out
+
+
+def test_streamed_text_then_done_printed_once():
+    r, con = make()
+    r.handle({"type": "text", "text": "Natija: "})
+    r.handle({"type": "text", "text": "**42**"})
+    r.handle({"type": "done", "text": "Natija: **42**"})
+    out = text(con)
+    assert out.count("Natija") == 1 and "42" in out and "**" not in out  # markdown chizilgan
+
+
+def test_text_before_tool_is_kept():
+    r, con = make()
+    r.handle({"type": "text", "text": "Avval faylni oʻqiyman."})
+    r.handle({"type": "tool_start", "id": "1", "name": "read_file", "args": {"path": "a.py"}})
+    r.handle({"type": "text", "text": "Tayyor"})
+    r.handle({"type": "done", "text": "Tayyor"})
+    out = text(con)
+    assert out.index("Avval faylni") < out.index("read_file") < out.index("Tayyor")
+
+
+def test_error_and_approval():
+    r, con = make()
+    r.handle({"type": "approval", "id": "a1", "tool": "run_command", "summary": "run_command\n{\"command\": \"dir\"}"})
+    r.handle({"type": "error", "message": "Ollama ishlamayapti"})
+    out = text(con)
+    assert "Ruxsat" in out and "dir" in out and "Ollama ishlamayapti" in out
+
+
+def test_user_echo_from_other_client_shown_but_own_skipped():
+    r, con = make()
+    r.sent("oʻzim yozdim")
+    r.handle({"type": "user_echo", "text": "oʻzim yozdim"})
+    r.handle({"type": "user_echo", "text": "ilovadan yozildi"})
+    out = text(con)
+    assert "oʻzim yozdim" not in out and "ilovadan yozildi" in out
+
+
+def test_help_is_uzbek_and_lists_commands():
+    for cmd in ("/yordam", "/yangi", "/avto", "/model", "/skill", "/xotira", "/chiqish"):
+        assert cmd in HELP
+    assert "yordam" in HELP.lower()
+
+
+def test_parse_command():
+    assert parse_command("/model qwen3:8b") == ("model", "qwen3:8b")
+    assert parse_command("/yangi") == ("yangi", "")
+    assert parse_command("oddiy matn") is None
+    assert parse_command("/ ") is None
