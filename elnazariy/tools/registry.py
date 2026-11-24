@@ -1,0 +1,262 @@
+"""Asboblar reestri: @tool dekoratori, JSON-sxema, argument tekshiruvi, ruxsat so'rash."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import inspect
+import sys
+import types
+import typing
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Literal
+
+from elnazariy.config import Settings
+
+Risk = Literal["read", "write", "exec"]
+OUTPUT_LIMIT = 8000
+
+
+@dataclass
+class ToolResult:
+    ok: bool
+    output: str
+    files: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ToolContext:
+    settings: Settings
+    workspace: Path
+    session_id: str
+    approve: Callable[[str, str], Awaitable[bool]]
+    emit: Callable[[Any], Awaitable[None]]
+
+
+@dataclass
+class ToolSpec:
+    name: str
+    description: str
+    risk: Risk
+    parameters: dict
+    handler: Callable[..., Any]
+    # Python funksiya asboblari: parametr nomi -> (tur, standart qiymat bormi)
+    signature: dict[str, tuple[Any, bool]] | None = None
+    external: bool = False
+
+
+def truncate(text: str, limit: int = OUTPUT_LIMIT) -> str:
+    if len(text) <= limit:
+        return text
+    return text[:limit] + f"\n…[kesildi: {len(text) - limit} belgi]"
+
+
+# ---------- JSON-sxema type hint'lardan ----------
+
+def _unwrap_optional(tp):
+    origin = typing.get_origin(tp)
+    if origin in (typing.Union, types.UnionType):
+        args = [a for a in typing.get_args(tp) if a is not type(None)]
+        if len(args) == 1:
+            return args[0]
+    return tp
+
+
+def _json_type(tp) -> dict:
+    tp = _unwrap_optional(tp)
+    origin = typing.get_origin(tp)
+    if origin is Literal:
+        values = list(typing.get_args(tp))
+        kind = "integer" if all(isinstance(v, int) for v in values) else "string"
+        return {"type": kind, "enum": values}
+    if tp is str:
+        return {"type": "string"}
+    if tp is bool:
+        return {"type": "boolean"}
+    if tp is int:
+        return {"type": "integer"}
+    if tp is float:
+        return {"type": "number"}
+    if origin is list or tp is list:
+        args = typing.get_args(tp)
+        return {"type": "array", "items": _json_type(args[0]) if args else {}}
+    if origin is dict or tp is dict:
+        return {"type": "object"}
+    return {}
+
+
+def _build_schema(fn, params: dict[str, str]) -> tuple[dict, dict]:
+    hints = typing.get_type_hints(fn)
+    sig = inspect.signature(fn)
+    props, required, signature = {}, [], {}
+    for i, (name, p) in enumerate(sig.parameters.items()):
+        if i == 0:  # ctx
+            continue
+        tp = hints.get(name, str)
+        prop = _json_type(tp)
+        if name in params:
+            prop["description"] = params[name]
+        props[name] = prop
+        has_default = p.default is not inspect.Parameter.empty
+        if not has_default:
+            required.append(name)
+        signature[name] = (tp, has_default)
+    return {"type": "object", "properties": props, "required": required}, signature
+
+
+def tool(name: str, description: str, risk: Risk = "read", params: dict[str, str] | None = None):
+    """Funksiyani asbob sifatida belgilaydi. Birinchi argument doim ctx (ToolContext)."""
+
+    def wrap(fn):
+        schema, signature = _build_schema(fn, params or {})
+        fn.__tool__ = ToolSpec(name, description, risk, schema, fn, signature)
+        return fn
+
+    return wrap
+
+
+def collect_tools(module) -> list:
+    return [v for v in vars(module).values() if callable(v) and hasattr(v, "__tool__")]
+
+
+# ---------- argumentlarni tekshirish ----------
+
+def _coerce(value, tp):
+    tp = _unwrap_optional(tp)
+    if value is None:
+        return None
+    if tp is bool and isinstance(value, str):
+        low = value.strip().lower()
+        if low in ("true", "1", "ha", "yes"):
+            return True
+        if low in ("false", "0", "yoq", "yo'q", "no"):
+            return False
+        raise ValueError(value)
+    if tp is int and not isinstance(value, bool):
+        if isinstance(value, float) and not value.is_integer():
+            raise ValueError(value)
+        return int(value)
+    if tp is float and not isinstance(value, bool):
+        return float(value)
+    if tp is str and not isinstance(value, str):
+        return str(value)
+    if typing.get_origin(tp) is list and isinstance(value, str):
+        import json
+
+        parsed = json.loads(value)
+        if not isinstance(parsed, list):
+            raise ValueError(value)
+        return parsed
+    return value
+
+
+def _prepare_args(spec: ToolSpec, args: dict) -> dict:
+    if "_raw" in args:
+        raise ValueError(
+            "argumentlar JSON obyekt emas. Argumentlarni toʻgʻri JSON koʻrinishida qayta yubor: "
+            + str(args["_raw"])[:200]
+        )
+    if spec.signature is None:  # tashqi (MCP) asbob — o'zi tekshiradi
+        return args
+    out = {}
+    for name, (tp, has_default) in spec.signature.items():
+        if name not in args or args[name] is None:
+            if not has_default:
+                raise ValueError(f"majburiy argument yetishmaydi: {name}")
+            continue
+        try:
+            out[name] = _coerce(args[name], tp)
+        except (TypeError, ValueError):
+            raise ValueError(f"argument notoʻgʻri turda: {name} = {args[name]!r}") from None
+    return out
+
+
+def _summary(name: str, args: dict) -> str:
+    parts = []
+    for k, v in args.items():
+        s = repr(v)
+        parts.append(f"{k}={s[:120] + '…' if len(s) > 120 else s}")
+    return f"{name}({', '.join(parts)})"
+
+
+class Registry:
+    def __init__(self):
+        self._tools: dict[str, ToolSpec] = {}
+
+    def add(self, fn) -> None:
+        spec: ToolSpec = fn.__tool__
+        self._tools[spec.name] = spec
+
+    def add_external(self, name: str, description: str, schema: dict, risk: Risk, handler) -> None:
+        self._tools[name] = ToolSpec(name, description, risk, schema, handler, None, external=True)
+
+    def remove(self, name: str) -> None:
+        self._tools.pop(name, None)
+
+    def names(self) -> list[str]:
+        return sorted(self._tools)
+
+    def spec(self, name: str) -> ToolSpec | None:
+        return self._tools.get(name)
+
+    def schemas(self, only: list[str] | None = None) -> list[dict]:
+        return [
+            {
+                "type": "function",
+                "function": {"name": s.name, "description": s.description, "parameters": s.parameters},
+            }
+            for s in self._tools.values()
+            if only is None or s.name in only
+        ]
+
+    async def call(self, name: str, args: dict, ctx: ToolContext) -> ToolResult:
+        spec = self._tools.get(name)
+        if spec is None:
+            return ToolResult(False, f"Nomaʼlum asbob: {name}. Mavjud asboblar: {', '.join(self.names())}")
+        try:
+            kwargs = _prepare_args(spec, args or {})
+        except ValueError as e:
+            return ToolResult(False, f"Xato: {e}")
+
+        if spec.risk in ("write", "exec") and not ctx.settings.auto_approve:
+            if not await ctx.approve(name, _summary(name, kwargs)):
+                return ToolResult(False, "Foydalanuvchi tomonidan rad etildi. Boshqa yoʻl taklif qil yoki soʻra.")
+
+        try:
+            if spec.external:
+                result = await spec.handler(kwargs)
+            elif inspect.iscoroutinefunction(spec.handler):
+                result = await spec.handler(ctx, **kwargs)
+            else:
+                result = await asyncio.to_thread(spec.handler, ctx, **kwargs)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 — har qanday xato modelga qaytadi
+            return ToolResult(False, f"Xato ({type(e).__name__}): {e}")
+
+        if isinstance(result, ToolResult):
+            result.output = truncate(result.output)
+            return result
+        return ToolResult(True, truncate("" if result is None else str(result)))
+
+
+def load_plugins(directory: Path, registry: Registry) -> list[str]:
+    """~/.elnazariy/tools/*.py dagi @tool funksiyalarini yuklaydi. Buzuq plagin boshqalarini to'xtatmaydi."""
+    directory = Path(directory)
+    if not directory.is_dir():
+        return []
+    loaded = []
+    for path in sorted(directory.glob("*.py")):
+        mod_name = f"elnazariy_plugin_{path.stem}"
+        try:
+            spec = importlib.util.spec_from_file_location(mod_name, path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+        except Exception as e:  # noqa: BLE001
+            print(f"[elnazariy] plagin yuklanmadi: {path.name}: {e}", file=sys.stderr)
+            continue
+        for fn in collect_tools(module):
+            registry.add(fn)
+            loaded.append(fn.__tool__.name)
+    return loaded
