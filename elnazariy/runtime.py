@@ -17,13 +17,14 @@ from elnazariy.tools import (
     office,
     planning,
     pyexec,
+    rag,
     shell,
     skills_tool,
     uzbek,
 )
 from elnazariy.tools.registry import Registry, ToolContext, collect_tools, load_plugins
 
-BUILTIN_MODULES = (files, shell, mathtool, code_check, pyexec, data, office, uzbek, planning, memory, skills_tool)
+BUILTIN_MODULES = (files, shell, mathtool, code_check, pyexec, data, office, uzbek, planning, memory, skills_tool, rag)
 
 
 def build_registry(settings: Settings, plugins: bool = True) -> Registry:
