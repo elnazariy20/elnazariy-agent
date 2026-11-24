@@ -17,6 +17,14 @@ class Settings:
     port: int = 8765
     # 8 GB RAM / 4 GB VRAM uchun: 16k kontekst KV keshi xotiraga sig'maydi.
     num_ctx: int = 8192
+    # O'lchangan (RTX 2050 4 GB): num_gpu=99 → 100% GPU, ~31 tok/s; standart 50/50 → ~10 tok/s.
+    num_gpu: int = 99
+    # Agent uchun aniqroq: temp 1.0 o'zbekchani buzadi va tool chaqirishni kamaytiradi.
+    temperature: float = 0.6
+    top_p: float = 0.8
+    top_k: int = 20
+    # Fikrlash rejimi: aniqroq, lekin sekinroq. /oyla buyrug'i bilan yoqiladi.
+    think: bool = False
     max_steps: int = 40
     shell_timeout: int = 120
     python_timeout: int = 300
@@ -47,6 +55,8 @@ def _coerce_raw(name: str, value):
         return int(value)
     if kind in ("bool", bool):
         return value if isinstance(value, bool) else str(value).lower() in ("1", "true", "ha", "yes")
+    if kind in ("float", float):
+        return float(value)
     if kind in ("Path", Path):
         return Path(value)
     return str(value)
