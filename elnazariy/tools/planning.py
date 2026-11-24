@@ -55,6 +55,7 @@ async def delegate(ctx, task: str, tools: list[str] | None = None) -> ToolResult
         lambda emit: dataclasses.replace(ctx, emit=emit, agent=None),
         system_prompt=parent.system_prompt,
         trim=parent.trim,
+        context=parent.context,
     )
     used = 0
     async for event in sub.run(task):

@@ -106,7 +106,7 @@ class OllamaClient:
             "messages": messages,
             "stream": True,
             "think": s.think,
-            "keep_alive": "30m",
+            "keep_alive": s.keep_alive,
             "options": self._options(),
         }
         if tools:
@@ -136,6 +136,23 @@ class OllamaClient:
                         )
         except (httpx.ConnectError, httpx.ConnectTimeout):
             raise _not_running(s) from None
+
+    async def warmup(self, messages: list[dict], tools: list[dict]) -> bool:
+        """Modelni yuklaydi va prompt keshini to'ldiradi (1 token) — keyingi savolda birinchi so'z tez chiqadi.
+        Hech qachon xato ko'tarmaydi."""
+        s = self.settings
+        body = {
+            "model": s.model, "messages": messages, "stream": False, "think": s.think, "keep_alive": s.keep_alive,
+            "options": {**self._options(), "num_predict": 1},
+        }
+        if tools:
+            body["tools"] = tools
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as http:
+                r = await http.post(f"{s.ollama_url}/api/chat", json=body)
+                return r.status_code == 200
+        except httpx.HTTPError:
+            return False
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         s = self.settings

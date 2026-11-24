@@ -15,10 +15,13 @@ class Settings:
     embed_model: str = "nomic-embed-text"
     ollama_url: str = "http://127.0.0.1:11434"
     port: int = 8765
-    # 8 GB RAM / 4 GB VRAM uchun: 16k kontekst KV keshi xotiraga sig'maydi.
-    num_ctx: int = 8192
+    # O'lchangan (RTX 2050): qwen3.5 gibrid attention — 16k ham 100% GPU, 31.5 tok/s, VRAM 3.93/4 GB.
+    # Asboblar sxemasi + statik prompt ~6300 token oladi, shuning uchun 8k tarixga deyarli joy qoldirmasdi.
+    num_ctx: int = 16384
     # O'lchangan (RTX 2050 4 GB): num_gpu=99 → 100% GPU, ~31 tok/s; standart 50/50 → ~10 tok/s.
     num_gpu: int = 99
+    # Model va uning prompt keshi xotirada qancha turadi (qayta yuklash ~3 s + kesh ~4 s)
+    keep_alive: str = "2h"
     # Agent uchun aniqroq: temp 1.0 o'zbekchani buzadi va tool chaqirishni kamaytiradi.
     temperature: float = 0.6
     top_p: float = 0.8

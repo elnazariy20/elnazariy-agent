@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from elnazariy.agent.context import make_trimmer
+import json
+
+from elnazariy.agent.context import CHARS_PER_TOKEN, make_trimmer
 from elnazariy.agent.loop import Agent
-from elnazariy.agent.prompt import build_system_prompt
+from elnazariy.agent.prompt import build_context, build_static_prompt
 from elnazariy.config import Settings
 from elnazariy.llm.ollama import OllamaClient
 from elnazariy.skills import all_skills
@@ -37,6 +39,13 @@ def build_registry(settings: Settings, plugins: bool = True) -> Registry:
     return registry
 
 
+def fixed_prompt_tokens(registry: Registry, settings: Settings | None = None) -> int:
+    """Har so'rovda bo'ladigan qism: statik prompt + asboblar sxemasi (taxminiy tokenlar)."""
+    skills = all_skills(settings) if settings else []
+    text = build_static_prompt(skills) + json.dumps(registry.schemas(), ensure_ascii=False)
+    return int(len(text) / CHARS_PER_TOKEN) + 50
+
+
 def default_agent_factory(settings: Settings, registry: Registry):
     """Server uchun: (session, sessiya sozlamalari, approve) -> Agent."""
 
@@ -52,10 +61,20 @@ def default_agent_factory(settings: Settings, registry: Registry):
             OllamaClient(sess_settings),
             registry,
             ctx_factory,
-            system_prompt=lambda: build_system_prompt(
-                sess_settings, session.workspace, registry.names(), all_skills(settings)
-            ),
-            trim=make_trimmer(sess_settings.num_ctx),
+            system_prompt=lambda: build_static_prompt(all_skills(settings)),
+            context=lambda: build_context(sess_settings, session.workspace),
+            # MCP asboblari keyin qo'shilishi mumkin — har agent yaratilganda qayta hisoblanadi
+            trim=make_trimmer(sess_settings.num_ctx, fixed_prompt_tokens(registry, settings)),
         )
 
     return factory
+
+
+def make_warmup(settings: Settings, registry: Registry):
+    """Server ishga tushganda: model + [statik prompt + asboblar] keshini oldindan tayyorlaydi."""
+
+    async def warmup() -> bool:
+        messages = [{"role": "system", "content": build_static_prompt(all_skills(settings))}]
+        return await OllamaClient(settings).warmup(messages, registry.schemas())
+
+    return warmup

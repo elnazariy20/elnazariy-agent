@@ -310,6 +310,22 @@ def test_mcp_manager_lifecycle_and_status(settings, tmp_path):
     assert calls == ["start", "stop"]
 
 
+def test_warmup_runs_in_background_on_startup(settings, tmp_path):
+    from elnazariy.runtime import default_agent_factory
+
+    called = []
+
+    async def warmup():
+        called.append(1)
+
+    registry = Registry()
+    app = create_app(settings, SessionStore(tmp_path / "w.db"), default_agent_factory(settings, registry),
+                     registry=registry, warmup=warmup)
+    with LocalClient(app, base_url="http://127.0.0.1:8765") as client:
+        assert client.get("/health").status_code == 200
+    assert called == [1]
+
+
 def test_focus_broadcast(env, ws_dir):
     client, _, _ = env
     sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "terminal"}).json()["id"]

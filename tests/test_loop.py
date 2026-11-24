@@ -57,6 +57,19 @@ async def test_tool_then_answer(settings, ws, registry):
     assert any(t["function"]["name"] == "read_file" for t in tools)
 
 
+async def test_context_is_second_system_message_after_static_prompt(settings, ws, registry):
+    # tezlik: [statik prompt + asboblar] kesh uchun birinchi, o'zgaruvchan kontekst keyin
+    llm = FakeLLM([say("ok")])
+    agent = make_agent(settings, ws, llm, registry)
+    agent.context = lambda: "Ish papkasi: X"
+    await run(agent, "salom")
+    msgs = llm.requests[0][0]
+    assert msgs[0] == {"role": "system", "content": "SYS"}
+    assert msgs[1] == {"role": "system", "content": "Ish papkasi: X"}
+    assert msgs[2] == {"role": "user", "content": "salom"}
+    assert agent.history == [{"role": "user", "content": "salom"}, {"role": "assistant", "content": "ok"}]
+
+
 async def test_final_text_is_normalized(settings, ws, registry):
     agent = make_agent(settings, ws, FakeLLM([say("o'zbek g'oya")]), registry)
     events = await run(agent, "salom")
@@ -75,6 +88,31 @@ async def test_non_uzbek_answer_is_rewritten_once(settings, ws, registry):
     assert "oʻzbek" in llm.requests[1][0][-1]["content"].lower()  # tuzatish so'rovi yuborildi
     assert [m["role"] for m in agent.history] == ["user", "assistant"]  # tarix toza
     assert agent.history[-1]["content"] == "Papkada projects va plugins bor."
+
+
+async def test_claimed_fix_without_any_change_is_challenged(settings, ws, registry):
+    # eval: model "tuzatdim" dedi, lekin edit_file chaqirmadi — bajarilmagan ishni bajarilgan deb aytdi
+    llm = FakeLLM([
+        say("Bagni topdim va tuzatdim."),
+        call_tool("write_file", {"path": "a.py", "content": "print('tuzatildi')\n"}),
+        say("Endi haqiqatan tuzatdim: a.py yangilandi."),
+    ])
+    settings.auto_approve = True
+    agent = make_agent(settings, ws, llm, registry)
+    events = await run(agent, "a.py dagi bagni tuzat")
+    nudge = llm.requests[1][0][-1]["content"]
+    assert nudge.startswith("Sen") and "oʻzgartirmading" in nudge
+    assert (ws / "a.py").read_text(encoding="utf-8") == "print('tuzatildi')\n"
+    assert events[-1].text.startswith("Endi haqiqatan")
+    assert "Bagni topdim va tuzatdim." not in [m.get("content") for m in agent.history]
+
+
+async def test_claim_after_real_change_is_not_challenged(settings, ws, registry):
+    settings.auto_approve = True
+    llm = FakeLLM([call_tool("write_file", {"path": "b.py", "content": "x"}), say("b.py ni yaratdim.")])
+    agent = make_agent(settings, ws, llm, registry)
+    events = await run(agent, "b.py yarat")
+    assert len(llm.requests) == 2 and events[-1].text == "b.py ni yaratdim."
 
 
 async def test_language_retry_only_once(settings, ws, registry):

@@ -56,6 +56,13 @@ def trim_history(history: list[dict], budget: int) -> list[dict]:
     return out[start:]
 
 
-def make_trimmer(num_ctx: int, system_tokens: int = 1500):
-    budget = max(1000, int(num_ctx * 0.75) - system_tokens)
+OUTPUT_RESERVE = 2048  # javob va o'zgaruvchan kontekst (sana, papka, xotira) uchun joy
+MIN_HISTORY = 1000
+
+
+def make_trimmer(num_ctx: int, fixed_tokens: int = 1500):
+    """fixed_tokens: statik prompt + asboblar sxemasi (har so'rovda bor). Qolgan joy — tarix uchun.
+    Avval 0.75*num_ctx - 1500 edi: 35 asbob (~6300 token) hisobga olinmagani uchun uzun suhbat oynadan
+    oshib, Ollama prompt boshini (qoidalarni) kesib tashlardi."""
+    budget = max(MIN_HISTORY, num_ctx - fixed_tokens - OUTPUT_RESERVE)
     return lambda history: trim_history(history, budget)

@@ -10,7 +10,7 @@ def test_defaults(tmp_path):
     assert s.embed_model == "nomic-embed-text"
     assert s.ollama_url == "http://127.0.0.1:11434"
     assert s.port == 8765
-    assert s.num_ctx == 8192
+    assert s.num_ctx == 16384  # o'lchangan: 16k ham 100% GPU, 31.5 tok/s (asboblar ~6300 token oladi)
     assert s.max_steps == 40
     assert s.shell_timeout == 120 and s.python_timeout == 300
     assert s.home == tmp_path / "h"

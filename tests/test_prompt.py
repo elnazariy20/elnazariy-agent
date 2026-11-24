@@ -3,7 +3,7 @@ import datetime as dt
 import pytest
 
 from elnazariy.agent.context import estimate_tokens, trim_history
-from elnazariy.agent.prompt import RULES, build_system_prompt
+from elnazariy.agent.prompt import RULES, build_context, build_static_prompt
 from elnazariy.skills import Skill, builtin_skills_dir, load_skills, skill_dirs
 from elnazariy.tools import memory as memory_mod
 from elnazariy.tools import skills_tool
@@ -17,40 +17,50 @@ def ws(tmp_path):
     return w
 
 
-def test_prompt_contains_rules_date_workspace(settings, ws):
-    p = build_system_prompt(settings, ws, ["read_file", "math_solve"], [])
+def test_static_prompt_has_rules(settings):
+    p = build_static_prompt([])
     for rule in RULES:
         assert rule in p
     assert "Doim oʻzbek tilida (lotin) javob ber." in p
     assert "Hisob-kitobni oʻzing qilma — math_solve yoki run_python dan foydalan." in p
-    assert str(ws) in p
-    assert dt.date.today().isoformat() in p
 
 
-def test_prompt_includes_memory_and_claude_md(settings, ws):
+def test_static_prompt_is_identical_for_any_workspace_and_day(settings, ws, tmp_path):
+    # tezlik: statik qism (+ asboblar) Ollama keshida barcha suhbatlar uchun umumiy bo'lishi uchun
+    p = build_static_prompt([])
+    assert str(ws) not in p and dt.date.today().isoformat() not in p
+    assert build_static_prompt([]) == p
+
+
+def test_context_has_date_and_workspace(settings, ws):
+    c = build_context(settings, ws)
+    assert str(ws) in c and dt.date.today().isoformat() in c
+
+
+def test_context_includes_memory_and_claude_md(settings, ws):
     settings.home.mkdir(parents=True)
     (settings.home / "memory.md").write_text("- foydalanuvchi ismi Elnazar\n", encoding="utf-8")
     (ws / "CLAUDE.md").write_text("Loyiha qoidasi: testlar majburiy", encoding="utf-8")
-    p = build_system_prompt(settings, ws, [], [])
-    assert "foydalanuvchi ismi Elnazar" in p and "testlar majburiy" in p
+    c = build_context(settings, ws)
+    assert "foydalanuvchi ismi Elnazar" in c and "testlar majburiy" in c
 
 
 def test_elnazariy_md_wins_over_claude_md(settings, ws):
     (ws / "CLAUDE.md").write_text("CLAUDE matni", encoding="utf-8")
     (ws / "ELNAZARIY.md").write_text("ELNAZARIY matni", encoding="utf-8")
-    p = build_system_prompt(settings, ws, [], [])
-    assert "ELNAZARIY matni" in p and "CLAUDE matni" not in p
+    c = build_context(settings, ws)
+    assert "ELNAZARIY matni" in c and "CLAUDE matni" not in c
 
 
 def test_long_files_are_cut(settings, ws):
     (ws / "CLAUDE.md").write_text("x" * 10_000, encoding="utf-8")
-    p = build_system_prompt(settings, ws, [], [])
-    assert "x" * 4000 in p and "x" * 4001 not in p
+    c = build_context(settings, ws)
+    assert "x" * 4000 in c and "x" * 4001 not in c
 
 
 def test_prompt_lists_skills(settings, ws):
     s = Skill(name="excel-tahlil", description="Katta Excel tahlili", path=ws, body="...")
-    p = build_system_prompt(settings, ws, [], [s])
+    p = build_static_prompt([s])
     assert "excel-tahlil" in p and "Katta Excel tahlili" in p and "load_skill" in p
 
 
@@ -89,6 +99,24 @@ def test_trim_drops_old_messages_and_starts_with_user():
     assert t[0]["role"] == "user"
     assert t[-1] == h[-1]
     assert "savol 29" in t[0]["content"] or any("savol 29" in m.get("content", "") for m in t)
+
+
+def test_trimmer_reserves_room_for_prompt_tools_and_answer():
+    from elnazariy.agent.context import OUTPUT_RESERVE, make_trimmer
+
+    trim = make_trimmer(16384, fixed_tokens=6300)
+    h = _msgs(60, size=400)
+    t = trim(h)
+    assert estimate_tokens(t) <= 16384 - 6300 - OUTPUT_RESERVE
+    # 8k oynada asboblar sig'sa ham tarixga minimal joy qoladi (manfiy emas)
+    assert make_trimmer(8192, fixed_tokens=9000)(h)  # bo'sh emas: oxirgi savol doim qoladi
+
+
+def test_runtime_trimmer_accounts_for_tool_schemas(settings):
+    from elnazariy.runtime import build_registry, fixed_prompt_tokens
+
+    n = fixed_prompt_tokens(build_registry(settings, plugins=False))
+    assert 4000 < n < 9000  # 35 asbob sxemasi + statik prompt
 
 
 def test_trim_does_not_mutate_input():

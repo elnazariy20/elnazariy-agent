@@ -45,7 +45,7 @@ async def test_request_body_has_model_ctx_tools(settings):
     assert body["model"] == "qwen3.5:4b"
     assert body["stream"] is True
     assert body["options"]["num_ctx"] == settings.num_ctx
-    assert body["keep_alive"] == "30m"
+    assert body["keep_alive"] == settings.keep_alive == "2h"
     assert body["tools"] == tools
     assert body["think"] is settings.think
     # o'lchangan: num_gpu=99 → 100% GPU, 31.6 tok/s (50/50 bo'linishda 10 tok/s)
@@ -117,6 +117,23 @@ async def test_error_inside_stream_raises(settings):
     )
     with pytest.raises(OllamaUnavailable, match="out of memory"):
         await collect(OllamaClient(settings))
+
+
+@respx.mock
+async def test_warmup_fills_cache_with_one_token(settings):
+    route = respx.post(f"{settings.ollama_url}/api/chat").respond(json={"done": True, "message": {"content": ""}})
+    tools = [{"type": "function", "function": {"name": "t", "description": "d", "parameters": {}}}]
+    await OllamaClient(settings).warmup([{"role": "system", "content": "SYS"}], tools)
+    body = json.loads(route.calls.last.request.content)
+    assert body["stream"] is False and body["options"]["num_predict"] == 1
+    assert body["tools"] == tools and body["messages"][0]["content"] == "SYS"
+    assert body["options"]["num_ctx"] == settings.num_ctx  # boshqa num_ctx keshni ishlatmaydi
+
+
+@respx.mock
+async def test_warmup_never_raises(settings):
+    respx.post(f"{settings.ollama_url}/api/chat").mock(side_effect=httpx.ConnectError("x"))
+    assert await OllamaClient(settings).warmup([], []) is False
 
 
 @respx.mock

@@ -145,8 +145,11 @@ def data_query(ctx, sql: str) -> ToolResult:
     text = format_table(columns, rows)
     info = f"Jami qatorlar: {total}"
     if total > len(rows):
-        info += f" (koʻrsatilgan: {len(rows)}; toʻliq natija uchun data_export ishlat)"
-    return ToolResult(True, f"{info}\n{text}")
+        info += f" (koʻrsatilgan: {len(rows)})"
+    # kichik model natijani excel_write ga qo'lda ko'chirib xato qilardi (eval) — aniq yo'l shu yerda
+    hint = (f"\n\nFaylga saqlash kerak boʻlsa, raqamlarni qoʻlda koʻchirma (excel_write EMAS), aynan shuni chaqir:\n"
+            f"data_export(sql=\"{sql.strip()}\", out_path=\"natija.xlsx\")")
+    return ToolResult(True, f"{info}\n{text}{hint}")
 
 
 @tool(

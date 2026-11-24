@@ -39,11 +39,16 @@ def _read_cut(path: Path) -> str:
     return text[:FILE_CUT]
 
 
-def build_system_prompt(settings: Settings, workspace: Path, tool_names: list[str], skills: list) -> str:
+def build_static_prompt(skills: list) -> str:
+    """O'ZGARMAYDIGAN qism: rol, qoidalar, asbob yo'riqnomasi, skilllar.
+
+    Tezlik uchun muhim: Ollama shu qism + asboblar sxemasini (~6000 token) keshlaydi va keyingi so'rovlarda
+    qayta hisoblamaydi (o'lchangan: prefill 4.0 s → 0.4 s). Sana, papka, xotira kabi o'zgaruvchan narsalar
+    bu yerga QO'SHILMAYDI — ular build_context da.
+    """
     parts = [
         "Sen — Elnazariy, foydalanuvchining shaxsiy AI yordamchisisan. Kompyuterda lokal, internetsiz ishlaysan. "
         "Vazifani asboblar yordamida oxirigacha bajar, natijani tekshir va qisqa, aniq hisobot ber.",
-        f"Bugun: {dt.date.today().isoformat()}. Ish papkasi: {workspace}",
         "Qoidalar:\n" + "\n".join(f"- {r}" for r in RULES),
         "Qaysi asbob qachon:\n" + TOOL_GUIDE,
     ]
@@ -52,6 +57,12 @@ def build_system_prompt(settings: Settings, workspace: Path, tool_names: list[st
             "Skilllar (mos vazifadan OLDIN load_skill bilan toʻliq yoʻriqnomani yukla):\n"
             + "\n".join(f"- {s.name}: {s.description}" for s in skills)
         )
+    return "\n\n".join(parts)
+
+
+def build_context(settings: Settings, workspace: Path) -> str:
+    """O'zgaruvchan kontekst (ikkinchi system xabari): sana, ish papkasi, xotira, loyiha yo'riqnomasi."""
+    parts = [f"Bugun: {dt.date.today().isoformat()}. Ish papkasi: {workspace}"]
     memory = _read_cut(settings.home / "memory.md")
     if memory:
         parts.append("Xotira (oldingi suhbatlardan):\n" + memory)

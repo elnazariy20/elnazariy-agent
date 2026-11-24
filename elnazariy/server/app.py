@@ -185,16 +185,20 @@ def _tool_source(spec) -> str:
     return "plagin" if module.startswith("elnazariy_plugin_") else "ichki"
 
 
-def create_app(settings: Settings, store: SessionStore, agent_factory, registry=None, mcp=None) -> FastAPI:
+def create_app(settings: Settings, store: SessionStore, agent_factory, registry=None, mcp=None,
+               warmup=None) -> FastAPI:
     from contextlib import asynccontextmanager
 
     @asynccontextmanager
     async def lifespan(_app):
         if mcp is not None:
-            await mcp.start()
+            await mcp.start()  # MCP asboblari ro'yxatga tushgach isitamiz (asboblar sxemasi keshda bo'lsin)
+        warm = asyncio.create_task(warmup()) if warmup is not None else None
         try:
             yield
         finally:
+            if warm is not None and not warm.done():
+                warm.cancel()
             if mcp is not None:
                 await mcp.stop()
 

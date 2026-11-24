@@ -72,6 +72,15 @@ async def test_cyrillic_columns(call, ws):
     assert r.ok and "Тошкент" in r.output and "15" in r.output
 
 
+async def test_query_result_suggests_exact_export_call(call, ws):
+    # eval: model natijani excel_write ga qo'lda ko'chirib xato qildi — tayyor chaqiruv shu yerda ko'rsatiladi
+    (ws / "s.csv").write_text("r,s\nA,1\n", encoding="utf-8")
+    sql = "SELECT r, sum(s) AS jami FROM 's.csv' GROUP BY r"
+    r = await call("data_query", sql=sql)
+    assert "data_export" in r.output and sql in r.output
+    assert "excel_write" in r.output  # nima QILMASLIK kerakligi ham aytiladi
+
+
 async def test_many_rows_are_limited_but_counted(call, ws):
     (ws / "n.csv").write_text("x\n" + "\n".join(str(i) for i in range(1000)), encoding="utf-8")
     r = await call("data_query", sql="SELECT * FROM 'n.csv'")

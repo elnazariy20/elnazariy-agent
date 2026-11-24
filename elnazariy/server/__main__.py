@@ -11,7 +11,7 @@ import uvicorn
 from elnazariy.config import load_settings
 from elnazariy.llm.ollama import OllamaUnavailable, ensure_ollama
 from elnazariy.mcp_client import McpManager
-from elnazariy.runtime import build_registry, default_agent_factory
+from elnazariy.runtime import build_registry, default_agent_factory, make_warmup
 from elnazariy.server.app import create_app
 from elnazariy.store import SessionStore
 
@@ -24,7 +24,8 @@ def build(port: int | None = None):
     registry = build_registry(settings)
     store = SessionStore(settings.home / "elnazariy.db")
     mcp = McpManager(settings.home / "mcp.json", registry)
-    app = create_app(settings, store, default_agent_factory(settings, registry), registry=registry, mcp=mcp)
+    app = create_app(settings, store, default_agent_factory(settings, registry), registry=registry, mcp=mcp,
+                     warmup=make_warmup(settings, registry))
     return settings, app
 
 

@@ -23,10 +23,10 @@ sys.path.insert(0, str(ROOT))
 
 from elnazariy.agent.context import make_trimmer  # noqa: E402
 from elnazariy.agent.loop import Agent  # noqa: E402
-from elnazariy.agent.prompt import build_system_prompt  # noqa: E402
+from elnazariy.agent.prompt import build_context, build_static_prompt  # noqa: E402
 from elnazariy.config import load_settings  # noqa: E402
 from elnazariy.llm.ollama import OllamaClient  # noqa: E402
-from elnazariy.runtime import build_registry  # noqa: E402
+from elnazariy.runtime import build_registry, fixed_prompt_tokens  # noqa: E402
 from elnazariy.skills import all_skills  # noqa: E402
 from elnazariy.tools.registry import ToolContext  # noqa: E402
 from elnazariy.tools.uzbek import to_latin  # noqa: E402
@@ -204,8 +204,9 @@ async def run_case(settings, registry, question: str, ws: Path) -> Run:
         return ToolContext(s, ws, "eval", approve, emit)
 
     agent = Agent(s, OllamaClient(s), registry, ctx_factory,
-                  system_prompt=lambda: build_system_prompt(s, ws, registry.names(), all_skills(s)),
-                  trim=make_trimmer(s.num_ctx))
+                  system_prompt=lambda: build_static_prompt(all_skills(s)),
+                  context=lambda: build_context(s, ws),
+                  trim=make_trimmer(s.num_ctx, fixed_prompt_tokens(registry, s)))
     t0 = time.time()
     pending = {}
     async for e in agent.run(question):
