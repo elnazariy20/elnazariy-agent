@@ -16,15 +16,21 @@ def _inside(path: Path, root: Path) -> bool:
     return p == r or p.startswith(r.rstrip("\\/") + os.sep)
 
 
+# Kirish kalitlari — hech qachon o'qilmaydi/yozilmaydi (masalan ~/.claude/.credentials.json — Claude tokenlari)
+SECRET_NAMES = {".credentials.json", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"}
+
+
 def resolve_path(p: str, workspace: Path, write: bool) -> Path:
     """Yo'lni to'liq ochadi (symlink, .., ~) va ruxsatni tekshiradi.
 
-    O'qish: workspace yoki ~/.claude ichida. Yozish: faqat workspace ichida.
+    O'qish: workspace yoki ~/.claude ichida. Yozish: faqat workspace ichida. Maxfiy kalit fayllari — hech qachon.
     """
     ws = Path(workspace).resolve()
     raw = Path(os.path.expanduser(str(p).strip()))
     full = (raw if raw.is_absolute() else ws / raw).resolve()
 
+    if full.name.lower() in SECRET_NAMES:
+        raise PermissionError(f"Ruxsat yoʻq: {full.name} — maxfiy kirish kaliti fayli, agent uni ochmaydi")
     if _inside(full, ws):
         return full
     if not write and _inside(full, claude_dir()):

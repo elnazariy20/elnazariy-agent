@@ -64,6 +64,18 @@ def test_claude_dir_read_only(ws):
         resolve_path(p, ws, write=True)
 
 
+@pytest.mark.parametrize("secret", [".credentials.json", ".CREDENTIALS.JSON"])
+def test_claude_credentials_never_readable(ws, secret):
+    with pytest.raises(PermissionError, match="maxfiy"):
+        resolve_path(str(Path.home() / ".claude" / secret), ws, write=False)
+
+
+@pytest.mark.parametrize("name", [".credentials.json", "id_rsa", "id_ed25519"])
+def test_secret_files_blocked_even_in_workspace(ws, name):
+    with pytest.raises(PermissionError, match="maxfiy"):
+        resolve_path(name, ws, write=False)
+
+
 def test_sibling_with_same_prefix_refused(tmp_path, ws):
     (tmp_path / "ish2").mkdir()
     with pytest.raises(PermissionError):
@@ -208,6 +220,14 @@ async def test_grep_finds_and_skips_venv(call, ws):
     (ws / ".venv" / "lib.py").write_text("def salom(): pass\n", encoding="utf-8")
     r = await call("grep", pattern=r"def \w+")
     assert r.ok and "m.py:1" in r.output and "lib.py" not in r.output
+
+
+async def test_grep_and_glob_skip_secret_files(call, ws):
+    (ws / ".credentials.json").write_text('{"token": "MAXFIY_TOKEN_123"}', encoding="utf-8")
+    r = await call("grep", pattern="MAXFIY_TOKEN")
+    assert "MAXFIY_TOKEN_123" not in r.output
+    g = await call("glob", pattern="*.json")
+    assert ".credentials.json" not in g.output
 
 
 async def test_grep_glob_filter_and_ignore_case(call, ws):

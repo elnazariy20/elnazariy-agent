@@ -6,7 +6,7 @@ import fnmatch
 import re
 from pathlib import Path
 
-from elnazariy.tools.paths import rel, resolve_path
+from elnazariy.tools.paths import SECRET_NAMES, rel, resolve_path
 from elnazariy.tools.registry import ToolResult, tool
 
 IGNORED_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".superpowers"}
@@ -50,7 +50,7 @@ def _walk(root: Path):
             if e.is_dir():
                 if e.name not in IGNORED_DIRS:
                     stack.append(e)
-            else:
+            elif e.name.lower() not in SECRET_NAMES:  # maxfiy kalitlar grep/skaner/indeksga tushmaydi
                 yield e
 
 
@@ -146,6 +146,8 @@ def glob(ctx, pattern: str, path: str = ".") -> ToolResult:
     root = resolve_path(path, ctx.workspace, write=False)
     found = []
     for f in root.glob(pattern):
+        if f.name.lower() in SECRET_NAMES:
+            continue
         if f.is_file() and not (set(f.relative_to(root).parts[:-1]) & IGNORED_DIRS):
             found.append(f)
     found.sort(key=lambda f: f.stat().st_mtime, reverse=True)
