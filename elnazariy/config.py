@@ -1,0 +1,73 @@
+"""Sozlamalar: standart qiymat < ~/.elnazariy/config.toml < muhit o'zgaruvchilari."""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+from typing import Mapping
+
+
+@dataclass
+class Settings:
+    model: str = "qwen3.5:4b"
+    embed_model: str = "nomic-embed-text"
+    ollama_url: str = "http://127.0.0.1:11434"
+    port: int = 8765
+    # 8 GB RAM / 4 GB VRAM uchun: 16k kontekst KV keshi xotiraga sig'maydi.
+    num_ctx: int = 8192
+    max_steps: int = 40
+    shell_timeout: int = 120
+    python_timeout: int = 300
+    home: Path = field(default_factory=lambda: Path.home() / ".elnazariy")
+    auto_approve: bool = False
+
+
+# Muhit o'zgaruvchisi -> maydon nomi
+_ENV = {
+    "ELNAZARIY_MODEL": "model",
+    "ELNAZARIY_EMBED_MODEL": "embed_model",
+    "ELNAZARIY_OLLAMA_URL": "ollama_url",
+    "ELNAZARIY_PORT": "port",
+    "ELNAZARIY_NUM_CTX": "num_ctx",
+}
+
+
+def _coerce(name: str, value):
+    try:
+        return _coerce_raw(name, value)
+    except (TypeError, ValueError):
+        raise ValueError(f"Notoʻgʻri sozlama: {name} = {value!r}") from None
+
+
+def _coerce_raw(name: str, value):
+    kind = {f.name: f.type for f in fields(Settings)}[name]
+    if kind in ("int", int):
+        return int(value)
+    if kind in ("bool", bool):
+        return value if isinstance(value, bool) else str(value).lower() in ("1", "true", "ha", "yes")
+    if kind in ("Path", Path):
+        return Path(value)
+    return str(value)
+
+
+def load_settings(env: Mapping[str, str] | None = None, home: Path | None = None) -> Settings:
+    env = os.environ if env is None else env
+    home = Path(home) if home is not None else Path.home() / ".elnazariy"
+    values: dict = {}
+
+    cfg = home / "config.toml"
+    if cfg.is_file():
+        try:
+            data = tomllib.loads(cfg.read_text(encoding="utf-8"))
+        except tomllib.TOMLDecodeError as e:
+            raise ValueError(f"{cfg} (config.toml) faylida xato: {e}") from None
+        known = {f.name for f in fields(Settings)} - {"home"}
+        values.update({k: _coerce(k, v) for k, v in data.items() if k in known})
+
+    for var, name in _ENV.items():
+        if env.get(var):
+            values[name] = _coerce(name, env[var])
+
+    return Settings(home=home, **values)
