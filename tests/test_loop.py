@@ -1,0 +1,166 @@
+import asyncio
+
+import pytest
+
+from elnazariy.agent.events import ApprovalRequest, Done, Error, TodoUpdate, ToolEnd, ToolStart
+from elnazariy.agent.loop import Agent
+from elnazariy.tools import files, planning
+from elnazariy.tools.registry import Registry, ToolContext, collect_tools, tool
+from tests.fakes import DownLLM, FakeLLM, call_tool, say
+
+
+@pytest.fixture
+def ws(tmp_path):
+    (tmp_path / "a.py").write_text("print('salom')\n", encoding="utf-8")
+    return tmp_path
+
+
+@pytest.fixture
+def registry():
+    r = Registry()
+    for mod in (files, planning):
+        for fn in collect_tools(mod):
+            r.add(fn)
+    return r
+
+
+def make_agent(settings, ws, llm, registry, allow=True):
+    settings.max_steps = 6
+
+    def ctx_factory(emit):
+        async def approve(name, summary):
+            await emit(ApprovalRequest(id="ap1", tool=name, summary=summary))
+            return allow
+
+        return ToolContext(settings=settings, workspace=ws, session_id="s1", approve=approve, emit=emit)
+
+    return Agent(settings, llm, registry, ctx_factory, system_prompt=lambda: "SYS")
+
+
+async def run(agent, text):
+    return [e async for e in agent.run(text)]
+
+
+async def test_tool_then_answer(settings, ws, registry):
+    llm = FakeLLM([call_tool("read_file", {"path": "a.py"}), say("Tayyor: fayl salom chiqaradi")])
+    agent = make_agent(settings, ws, llm, registry)
+    events = await run(agent, "a.py ni o'qi")
+    assert [e.type for e in events] == ["tool_start", "tool_end", "text", "done"]
+    assert events[1].ok and "salom" in events[1].output
+    assert events[-1].text == "Tayyor: fayl salom chiqaradi"
+    roles = [m["role"] for m in agent.history]
+    assert roles == ["user", "assistant", "tool", "assistant"]
+    assert agent.history[2]["tool_name"] == "read_file"
+    # LLM ga system prompt + tarix yuborildi
+    msgs, tools = llm.requests[1]
+    assert msgs[0] == {"role": "system", "content": "SYS"}
+    assert any(t["function"]["name"] == "read_file" for t in tools)
+
+
+async def test_final_text_is_normalized(settings, ws, registry):
+    agent = make_agent(settings, ws, FakeLLM([say("o'zbek g'oya")]), registry)
+    events = await run(agent, "salom")
+    assert events[-1].text == "oʻzbek gʻoya"
+
+
+async def test_unknown_tool_fed_back_and_loop_continues(settings, ws, registry):
+    llm = FakeLLM([call_tool("yoq_asbob", {}), say("Kechirasiz, boshqa yo'l bilan qildim")])
+    agent = make_agent(settings, ws, llm, registry)
+    events = await run(agent, "x")
+    end = [e for e in events if isinstance(e, ToolEnd)][0]
+    assert not end.ok and "Nomaʼlum asbob" in end.output
+    assert isinstance(events[-1], Done)
+
+
+async def test_max_steps_stops_with_uzbek_error(settings, ws, registry):
+    llm = FakeLLM([call_tool("read_file", {"path": "a.py"})], repeat_last=True)
+    agent = make_agent(settings, ws, llm, registry)
+    events = await run(agent, "x")
+    assert isinstance(events[-1], Error) and "qadam" in events[-1].message
+    assert sum(isinstance(e, ToolStart) for e in events) == 6
+
+
+async def test_ollama_unavailable_becomes_error_event(settings, ws, registry):
+    agent = make_agent(settings, ws, DownLLM(), registry)
+    events = await run(agent, "x")
+    assert len(events) == 1 and isinstance(events[0], Error) and "Ollama" in events[0].message
+
+
+async def test_unexpected_exception_becomes_error(settings, ws, registry):
+    agent = make_agent(settings, ws, FakeLLM([RuntimeError("kutilmagan")]), registry)
+    events = await run(agent, "x")
+    assert isinstance(events[-1], Error) and "kutilmagan" in events[-1].message
+
+
+async def test_approval_request_is_emitted_before_tool_end(settings, ws, registry):
+    llm = FakeLLM([call_tool("write_file", {"path": "b.txt", "content": "x"}), say("ok")])
+    agent = make_agent(settings, ws, llm, registry, allow=False)
+    events = await run(agent, "yoz")
+    types = [e.type for e in events]
+    assert types.index("approval") < types.index("tool_end")
+    assert not (ws / "b.txt").exists()
+
+
+async def test_todo_emits_update(settings, ws, registry):
+    items = [{"text": "oʻqish", "status": "bajarildi"}, {"text": "tuzatish", "status": "bajarilmoqda"}]
+    llm = FakeLLM([call_tool("todo", {"items": items}), say("davom")])
+    agent = make_agent(settings, ws, llm, registry)
+    events = await run(agent, "x")
+    upd = [e for e in events if isinstance(e, TodoUpdate)]
+    assert upd and upd[0].items == items
+
+
+async def test_todo_rejects_bad_status(settings, ws, registry):
+    llm = FakeLLM([call_tool("todo", {"items": [{"text": "a", "status": "boshqa"}]}), say("ok")])
+    agent = make_agent(settings, ws, llm, registry)
+    events = await run(agent, "x")
+    end = [e for e in events if isinstance(e, ToolEnd)][0]
+    assert not end.ok and "kutilmoqda" in end.output
+
+
+async def test_delegate_runs_subagent_without_delegate_tool(settings, ws, registry):
+    llm = FakeLLM([
+        call_tool("delegate", {"task": "a.py ni oʻqib xulosa ber"}),  # bosh agent
+        call_tool("read_file", {"path": "a.py"}, cid="s1"),           # ichki agent
+        say("ICHKI: salom chiqaradi"),                                  # ichki agent javobi
+        say("Yakun: ichki agent aytdi"),                                # bosh agent
+    ])
+    agent = make_agent(settings, ws, llm, registry)
+    events = await run(agent, "x")
+    end = [e for e in events if isinstance(e, ToolEnd) and e.name == "delegate"][0]
+    assert end.ok and "ICHKI: salom chiqaradi" in end.output
+    sub_tools = [t["function"]["name"] for t in llm.requests[1][1]]
+    assert "delegate" not in sub_tools and "read_file" in sub_tools
+    assert llm.requests[1][0][1] == {"role": "user", "content": "a.py ni oʻqib xulosa ber"}  # toza tarix
+    assert isinstance(events[-1], Done)
+
+
+async def test_history_persists_between_runs(settings, ws, registry):
+    llm = FakeLLM([say("birinchi"), say("ikkinchi")])
+    agent = make_agent(settings, ws, llm, registry)
+    await run(agent, "1")
+    await run(agent, "2")
+    msgs = llm.requests[1][0]
+    assert [m["content"] for m in msgs if m["role"] == "user"] == ["1", "2"]
+
+
+async def test_load_history_and_reset(settings, ws, registry):
+    agent = make_agent(settings, ws, FakeLLM([]), registry)
+    agent.load_history([{"role": "user", "content": "eski"}])
+    assert agent.history == [{"role": "user", "content": "eski"}]
+    agent.reset()
+    assert agent.history == []
+
+
+async def test_cancel_by_closing_stream(settings, ws, registry):
+    @tool("sekin", "sekin", risk="read")
+    async def sekin(ctx) -> str:
+        await asyncio.sleep(30)
+        return "x"
+
+    registry.add(sekin)
+    agent = make_agent(settings, ws, FakeLLM([call_tool("sekin", {})]), registry)
+    gen = agent.run("x")
+    first = await gen.__anext__()
+    assert first.type == "tool_start"
+    await asyncio.wait_for(gen.aclose(), timeout=2)  # osilib qolmaydi

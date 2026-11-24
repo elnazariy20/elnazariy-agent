@@ -32,6 +32,8 @@ class ToolContext:
     session_id: str
     approve: Callable[[str, str], Awaitable[bool]]
     emit: Callable[[Any], Awaitable[None]]
+    # joriy Agent (delegate kabi asboblar uchun); Agent.run o'rnatadi
+    agent: Any = None
 
 
 @dataclass
@@ -193,6 +195,11 @@ class Registry:
 
     def remove(self, name: str) -> None:
         self._tools.pop(name, None)
+
+    def subset(self, only: list[str] | None = None, exclude: tuple[str, ...] = ()) -> "Registry":
+        r = Registry()
+        r._tools = {n: s for n, s in self._tools.items() if (only is None or n in only) and n not in exclude}
+        return r
 
     def names(self) -> list[str]:
         return sorted(self._tools)
