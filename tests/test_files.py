@@ -118,6 +118,21 @@ async def test_read_offset_limit(call, ws):
     assert "1000" in r.output  # jami qatorlar soni ko'rsatiladi
 
 
+async def test_big_table_file_shows_sample_and_redirects(call, ws):
+    # eval: model 2000 qatorli CSV ni read_file bilan o'qib, kontekstni to'ldirdi va adashdi
+    (ws / "sotuv.csv").write_text("id,viloyat,summa\n" + "\n".join(f"{i},Toshkent,{i}" for i in range(2000)), encoding="utf-8")
+    r = await call("read_file", path="sotuv.csv")
+    assert r.ok
+    assert "id,viloyat,summa" in r.output and "data_profile" in r.output and "data_query" in r.output
+    assert len(r.output.splitlines()) < 40
+
+
+async def test_small_csv_read_fully(call, ws):
+    (ws / "k.csv").write_text("a,b\n1,2\n3,4\n", encoding="utf-8")
+    r = await call("read_file", path="k.csv")
+    assert "3,4" in r.output and "data_profile" not in r.output
+
+
 async def test_binary_file_refused(call, ws):
     (ws / "b.bin").write_bytes(b"\x00\x01\x02" * 100)
     r = await call("read_file", path="b.bin")

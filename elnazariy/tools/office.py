@@ -111,7 +111,9 @@ def write_dataframe_xlsx(df, path: Path, sheet: str = "Natija") -> None:
 
 @tool(
     "excel_write",
-    "Excel varagʻiga jadval yozadi (fayl boʻlmasa yaratadi, boshqa varaqlar saqlanadi, shu varaq qayta yoziladi). "
+    "Excel varagʻiga QOʻLDA tuzilgan kichik jadval yozadi. Fayl yoki SQL natijasini Excel'ga chiqarish uchun BU ASBOBNI "
+    "EMAS, data_export ni ishlat (raqamlarni qoʻlda koʻchirsang xato boʻladi). "
+    "Fayl boʻlmasa yaratadi, boshqa varaqlar saqlanadi, shu varaq qayta yoziladi. "
     "Raqam va sanalar (2026-11-24 yoki 24.11.2026) avtomatik turga oʻgiriladi. Sarlavha qatori qalin, "
     "qotirilgan va filtrli. formulas: {\"D2\": \"=B2*C2\"}. Yozilgandan keyin fayl qayta tekshiriladi.",
     risk="write",

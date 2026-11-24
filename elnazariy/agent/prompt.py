@@ -23,8 +23,9 @@ TOOL_GUIDE = """\
 - Fayllar: list_dir, glob, grep, read_file; oʻzgartirish: edit_file, write_file; papka: make_dir
 - Katta loyiha/hujjatlarda maʼno boʻyicha qidirish: search_docs (indeks: index_folder)
 - Matematika: math_solve (tenglama, integral, hosila, limit, matritsa…); murakkab hisob/grafik: run_python
-- Jadvallar (CSV/Excel, millionlab qator): data_profile → data_query (SQL) → data_export
-- Excel: excel_read, excel_write; Word: word_read, word_write, word_edit
+- Jadvallar (CSV/Excel, millionlab qator): data_profile → data_query (SQL) → natijani faylga: data_export
+  (SQL natijasini HECH QACHON qoʻlda excel_write ga koʻchirma — data_export oʻzi aniq yozadi)
+- Excel: excel_read; excel_write faqat qoʻlda tuzilgan kichik jadval uchun; Word: word_read, word_write, word_edit
 - Kirill↔lotin: uz_convert, word_convert, excel_convert
 - Kod sifati: lint (bag), security_scan (zaiflik), deps_audit, run_tests
 - Buyruqlar: run_command (PowerShell); katta ishni boʻlish: delegate; reja: todo; eslab qolish: remember"""

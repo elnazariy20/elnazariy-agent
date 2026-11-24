@@ -17,6 +17,8 @@ BINARY_HINTS = {
     **{ext: "run_python (masalan matplotlib/PIL bilan)" for ext in (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".pdf", ".pptx", ".zip")},
 }
 LINE_CUT = 500  # bitta qator modelga 500 belgidan oshmasin
+TABLE_EXT = {".csv", ".tsv"}
+TABLE_SAMPLE = 20
 
 
 def _is_binary(path: Path) -> bool:
@@ -84,6 +86,18 @@ def read_file(ctx, path: str, offset: int = 1, limit: int = 400) -> ToolResult:
         return ToolResult(False, f"{path} — binar fayl ({_size(p.stat().st_size)}), matn sifatida oʻqib boʻlmaydi.")
     offset = max(1, offset)
     limit = max(1, min(limit, 2000))
+    if p.suffix.lower() in TABLE_EXT and offset == 1:
+        # katta jadvalni modelga to'liq bermaymiz — kichik model kontekst to'lib adashadi (eval topilmasi)
+        with open(p, encoding=detect_encoding(p), errors="replace") as f:
+            head = [line.rstrip("\n") for _, line in zip(range(TABLE_SAMPLE + 1), f)]
+            total = len(head) + sum(1 for _ in f)
+        if total > TABLE_SAMPLE:
+            body = "\n".join(f"{i:>6}→{line[:LINE_CUT]}" for i, line in enumerate(head[:TABLE_SAMPLE], start=1))
+            return ToolResult(True, (
+                f"{rel(p, ctx.workspace)} — jadval fayli, jami {total} qator. Faqat namuna (birinchi {TABLE_SAMPLE}):\n"
+                f"{body}\n\nBu faylni oʻqib oʻtirma: tuzilishi uchun data_profile, hisob uchun data_query (SQL) ishlat. "
+                "Aniq qatorlar kerak boʻlsa read_file offset bilan."
+            ))
     out, total = [], 0
     with open(p, encoding=detect_encoding(p), errors="replace", newline=None) as f:
         for total, line in enumerate(f, start=1):
