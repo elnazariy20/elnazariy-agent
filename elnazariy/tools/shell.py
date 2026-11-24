@@ -19,6 +19,7 @@ def child_env() -> dict:
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
+    env["MPLBACKEND"] = "Agg"  # grafiklar oynasiz, faylga
     return env
 
 
