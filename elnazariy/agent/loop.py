@@ -92,14 +92,17 @@ class Agent:
                     await emit(TextDelta(chunk.text))
                 calls.extend(chunk.tool_calls)
 
-            message: dict = {"role": "assistant", "content": text}
-            if calls:
-                message["tool_calls"] = [{"function": {"name": c.name, "arguments": c.arguments}} for c in calls]
-            self.history.append(message)
-
             if not calls:
-                await emit(Done(normalize_uz(text.strip())))
+                final = normalize_uz(text.strip())
+                self.history.append({"role": "assistant", "content": final})
+                await emit(Done(final))
                 return
+
+            self.history.append({
+                "role": "assistant",
+                "content": text,
+                "tool_calls": [{"function": {"name": c.name, "arguments": c.arguments}} for c in calls],
+            })
 
             for call in calls:
                 await emit(ToolStart(call.id, call.name, call.arguments))

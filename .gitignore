@@ -8,3 +8,4 @@ build/
 dist/
 # foydalanuvchining alohida papkasi, loyihaga tegishli emas
 DentAI_Portfolio/
+ui/node_modules/

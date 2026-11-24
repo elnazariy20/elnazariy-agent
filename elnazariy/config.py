@@ -64,6 +64,8 @@ def _coerce_raw(name: str, value):
 
 def load_settings(env: Mapping[str, str] | None = None, home: Path | None = None) -> Settings:
     env = os.environ if env is None else env
+    if home is None and env.get("ELNAZARIY_HOME"):
+        home = Path(env["ELNAZARIY_HOME"])
     home = Path(home) if home is not None else Path.home() / ".elnazariy"
     values: dict = {}
 

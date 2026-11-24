@@ -51,6 +51,11 @@ def test_broken_toml_gives_uzbek_error(tmp_path):
         load_settings(env={}, home=tmp_path)
 
 
+def test_home_from_env(tmp_path):
+    s = load_settings(env={"ELNAZARIY_HOME": str(tmp_path / "boshqa")})
+    assert s.home == tmp_path / "boshqa"
+
+
 def test_default_home_is_user_dir():
     s = load_settings(env={})
     assert s.home == Path.home() / ".elnazariy"

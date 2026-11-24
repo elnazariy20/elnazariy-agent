@@ -61,6 +61,8 @@ async def test_final_text_is_normalized(settings, ws, registry):
     agent = make_agent(settings, ws, FakeLLM([say("o'zbek g'oya")]), registry)
     events = await run(agent, "salom")
     assert events[-1].text == "oʻzbek gʻoya"
+    # tarixda ham normallashgan matn saqlanadi (ilovani qayta ochganda ham to'g'ri ko'rinsin)
+    assert agent.history[-1]["content"] == "oʻzbek gʻoya"
 
 
 async def test_unknown_tool_fed_back_and_loop_continues(settings, ws, registry):

@@ -130,3 +130,14 @@ details.tool pre { margin: 0; padding: 10px 12px; border-top: 1px solid var(--bo
   padding: 4px; display: flex; flex-direction: column; min-width: 170px; box-shadow: 0 8px 24px rgba(0,0,0,.3); }
 #ctxmenu button { background: transparent; border: 0; text-align: left; }
 #ctxmenu button:hover { background: var(--panel2); }
+
+#root { height: 100%; }
+.row-start { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+#sessions li.empty { cursor: default; font-size: 13px; }
+#sessions li.empty:hover { background: transparent; }
+#sidebar input[type=search] { background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 7px 10px; font: inherit; }
+#composer textarea { flex: 1; resize: none; max-height: 240px; background: var(--panel); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius); padding: 11px 14px; font: inherit; outline: none; }
+#composer textarea:focus { border-color: var(--accent); }
+.tab table { margin-top: 10px; }
+.md .hljs { background: transparent; }

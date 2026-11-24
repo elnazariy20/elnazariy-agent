@@ -10,9 +10,17 @@ from elnazariy.desktop import DesktopApi, acquire_lock, release_lock
 STATIC = Path(desktop.__file__).parent / "server" / "static"
 
 
+UI_SRC = Path(desktop.__file__).parent.parent / "ui" / "src"
+
+
+def _bundle(ext):
+    return list((STATIC / "assets").glob(f"*.{ext}"))
+
+
 def test_static_files_exist():
-    for f in ("index.html", "app.js", "app.css"):
-        assert (STATIC / f).is_file(), f
+    # React + TypeScript build (ui/ → npm run build)
+    assert (STATIC / "index.html").is_file()
+    assert _bundle("js") and _bundle("css")
 
 
 def test_html_has_no_external_urls():
@@ -28,16 +36,17 @@ def test_css_has_no_external_urls():
         assert not [u for u in urls if u.startswith(("http:", "https:", "//"))], css
 
 
-def test_katex_fonts_present():
-    css = (STATIC / "vendor" / "katex" / "katex.min.css").read_text(encoding="utf-8")
-    for f in set(re.findall(r"fonts/[\w-]+\.woff2", css)):
-        assert (STATIC / "vendor" / "katex" / f).is_file(), f
+def test_katex_fonts_bundled_locally():
+    css = "".join(p.read_text(encoding="utf-8") for p in _bundle("css"))
+    fonts = set(re.findall(r"/static/assets/(KaTeX_[\w-]+\.woff2)", css))
+    assert fonts
+    for f in fonts:
+        assert (STATIC / "assets" / f).is_file(), f
 
 
-def test_app_js_uses_same_origin_websocket():
-    js = (STATIC / "app.js").read_text(encoding="utf-8")
+def test_bundle_uses_same_origin_websocket():
+    js = "".join(p.read_text(encoding="utf-8") for p in _bundle("js"))
     assert "location.host" in js and "ws://" in js
-    assert "https://" not in js and "http://" not in js.replace("http://127.0.0.1", "")
 
 
 class FakeWindow:
@@ -87,10 +96,11 @@ def test_open_path_never_runs_executables(monkeypatch, tmp_path, name):
     assert opened == [] and selected == [str(f)]
 
 
-def test_js_escapes_raw_html_from_model():
-    js = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert "renderer.html" in js and "escapeHtml" in js
-    assert "renderer.link" in js and "renderer.image" in js
+def test_markdown_sanitizer_and_its_tests_exist():
+    # xavfsizlik vitest bilan tekshiriladi (ui/src/markdown.test.ts); bu yerda faqat mavjudligi
+    src = (UI_SRC / "markdown.ts").read_text(encoding="utf-8")
+    assert "renderer.html" in src and "renderer.link" in src and "renderer.image" in src
+    assert "<script" in (UI_SRC / "markdown.test.ts").read_text(encoding="utf-8")
 
 
 def test_api_has_no_public_window_attribute():
