@@ -64,6 +64,12 @@ def test_integrate_by_parts():
     assert ok("integrate", "x*exp(x)") == "(x - 1)*exp(x)"
 
 
+def test_lowercase_e_is_euler_number():
+    # model ko'pincha e^x yozadi (jonli sinovda topilgan)
+    assert ok("integrate", "x*e^x") == "(x - 1)*exp(x)"
+    assert ok("evaluate", "e", digits=5) == "2.7183"
+
+
 def test_integrate_definite():
     assert ok("integrate", "x^2", point="0,3") == "9"
 

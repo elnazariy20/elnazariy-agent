@@ -56,6 +56,7 @@ def _namespace():
 
     ns = {name: getattr(sympy, name) for name in _ALLOWED_NAMES if hasattr(sympy, name)}
     ns["ln"] = sympy.log
+    ns["e"] = sympy.E  # e^x — Eyler soni (model va odamlar shunday yozadi)
     ns["__builtins__"] = {}
     return ns
 
@@ -225,7 +226,8 @@ def compute(task: str, expr: str, var: str = "x", point: str | None = None, orde
         "task": "vazifa turi",
         "expr": "ifoda yoki tenglama",
         "var": "oʻzgaruvchi(lar), masalan x yoki x,y",
-        "point": "nuqta yoki chegaralar 'a,b'",
+        "point": "FAQAT kerak boʻlsa: limit nuqtasi ('0', 'oo') yoki ANIQ integral/yigʻindi chegaralari raqamda ('0,1'). "
+                 "Aniqmas integral (∫ f dx) uchun BERMA",
         "order": "hosila/qator tartibi",
         "digits": "sonli aniqlik (xonalar)",
     },
