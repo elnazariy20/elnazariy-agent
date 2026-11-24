@@ -1,0 +1,350 @@
+"""Lokal server: suhbatlar (REST) + jonli hodisalar (WebSocket). Ilova va terminal shu serverga ulanadi.
+
+Xavfsizlik: faqat 127.0.0.1. Host sarlavhasi tekshiriladi (DNS rebinding), brauzerdan kelgan so'rovlarda
+Origin faqat serverning o'zi bo'lishi mumkin (begona sayt WebSocket orqali agentni boshqara olmaydi).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+import uuid
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+
+from elnazariy import __version__
+from elnazariy.agent.events import ApprovalRequest, Done, Error
+from elnazariy.config import Settings
+from elnazariy.runtime import build_registry
+from elnazariy.skills import all_skills
+from elnazariy.store import SessionStore
+
+STATIC = Path(__file__).parent / "static"
+APPROVAL_TIMEOUT = 300
+EMPTY_MCP = '{\n  "mcpServers": {}\n}'
+
+
+class GuardMiddleware:
+    """Host va Origin tekshiruvi (HTTP va WebSocket uchun)."""
+
+    def __init__(self, app, settings: Settings):
+        self.app = app
+        self.settings = settings
+
+    def _allowed(self, scope) -> bool:
+        port = self.settings.port
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+        hosts = {f"127.0.0.1:{port}", f"localhost:{port}", "127.0.0.1", "localhost"}
+        if headers.get("host", "") not in hosts:
+            return False
+        origin = headers.get("origin")
+        return origin is None or origin in {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket") and not self._allowed(scope):
+            if scope["type"] == "http":
+                body = json.dumps({"detail": "Ruxsat yoʻq (begona manba)"}).encode()
+                await send({"type": "http.response.start", "status": 403,
+                            "headers": [(b"content-type", b"application/json")]})
+                await send({"type": "http.response.body", "body": body})
+            else:
+                await receive()
+                await send({"type": "websocket.close", "code": 4003})
+            return
+        await self.app(scope, receive, send)
+
+
+class Runtime:
+    def __init__(self, session, settings: Settings):
+        self.session = session
+        self.settings = settings
+        self.agent = None
+        self.clients: set[WebSocket] = set()
+        self.task: asyncio.Task | None = None
+        self.busy = False
+        self.approvals: dict[str, asyncio.Future] = {}
+
+    def settings_json(self) -> dict:
+        return {"type": "settings", "auto_approve": self.settings.auto_approve, "model": self.settings.model}
+
+
+class Hub:
+    def __init__(self, settings: Settings, store: SessionStore, agent_factory):
+        self.settings = settings
+        self.store = store
+        self.agent_factory = agent_factory
+        self.runtimes: dict[str, Runtime] = {}
+        self.global_clients: set[WebSocket] = set()
+
+    # ---------- yuborish ----------
+    async def _send_all(self, clients: set[WebSocket], msg: dict) -> None:
+        for ws in list(clients):
+            try:
+                await ws.send_json(msg)
+            except Exception:  # noqa: BLE001 — uzilgan mijoz
+                clients.discard(ws)
+
+    async def broadcast(self, rt: Runtime, msg: dict) -> None:
+        await self._send_all(rt.clients, msg)
+
+    async def broadcast_global(self, msg: dict) -> None:
+        await self._send_all(self.global_clients, msg)
+
+    # ---------- sessiya ----------
+    def runtime(self, session_id: str) -> Runtime | None:
+        rt = self.runtimes.get(session_id)
+        if rt is not None:
+            return rt
+        session = self.store.get(session_id)
+        if session is None:
+            return None
+        rt = Runtime(session, dataclasses.replace(self.settings))
+        rt.agent = self.agent_factory(session, rt.settings, self._approver(rt))
+        rt.agent.load_history(self.store.messages(session_id))
+        self.runtimes[session_id] = rt
+        return rt
+
+    def drop(self, session_id: str) -> None:
+        rt = self.runtimes.pop(session_id, None)
+        if rt and rt.task and not rt.task.done():
+            rt.task.cancel()
+
+    def _approver(self, rt: Runtime):
+        async def approve(tool: str, summary: str, emit=None) -> bool:
+            """emit berilsa so'rov agent hodisalar navbatidan o'tadi — tool_start dan keyin keladi (tartib)."""
+            if not rt.clients:  # hech kim ko'rmayapti — xavfli amal rad etiladi
+                return False
+            aid = uuid.uuid4().hex[:10]
+            fut = asyncio.get_running_loop().create_future()
+            rt.approvals[aid] = fut
+            try:
+                request = ApprovalRequest(aid, tool, summary)
+                if emit is not None:
+                    await emit(request)
+                else:
+                    await self.broadcast(rt, request.to_json())
+                return await asyncio.wait_for(fut, APPROVAL_TIMEOUT)
+            except asyncio.TimeoutError:
+                return False
+            finally:
+                rt.approvals.pop(aid, None)
+
+        return approve
+
+    async def run_turn(self, rt: Runtime, text: str) -> tuple[bool, str]:
+        rt.busy = True
+        start = len(rt.agent.history)
+        result: tuple[bool, str] = (False, "Javob yoʻq")
+        await self.broadcast(rt, {"type": "user_echo", "text": text})
+        try:
+            async for event in rt.agent.run(text):
+                await self.broadcast(rt, event.to_json())
+                if isinstance(event, Done):
+                    result = (True, event.text)
+                elif isinstance(event, Error):
+                    result = (False, event.message)
+        except asyncio.CancelledError:
+            result = (False, "Toʻxtatildi (foydalanuvchi soʻrovi bilan)")
+            await self.broadcast(rt, Error(result[1]).to_json())
+        finally:
+            for m in rt.agent.history[start:]:
+                self.store.append(rt.session.id, m)
+            rt.busy = False
+            s = self.store.get(rt.session.id)
+            if s:
+                await self.broadcast_global({"type": "session_updated", "session": s.to_json()})
+        return result
+
+    async def command(self, rt: Runtime, name: str, arg) -> None:
+        if name == "avto":
+            rt.settings.auto_approve = (not rt.settings.auto_approve) if arg is None else bool(arg)
+            await self.broadcast(rt, rt.settings_json())
+        elif name == "model" and arg:
+            rt.settings.model = str(arg).strip()
+            await self.broadcast(rt, rt.settings_json())
+        elif name == "stop":
+            if rt.task and not rt.task.done():
+                rt.task.cancel()
+
+
+def _validate_workspace(path: str) -> Path:
+    p = Path(path).expanduser()
+    if not p.is_dir():
+        raise HTTPException(400, f"Papka topilmadi: {path}")
+    return p.resolve()
+
+
+def _tool_source(spec) -> str:
+    if spec.external:
+        return "mcp"
+    module = getattr(spec.handler, "__module__", "") or ""
+    return "plagin" if module.startswith("elnazariy_plugin_") else "ichki"
+
+
+def create_app(settings: Settings, store: SessionStore, agent_factory, registry=None) -> FastAPI:
+    app = FastAPI(title="Elnazariy", version=__version__)
+    hub = Hub(settings, store, agent_factory)
+    registry = registry or build_registry(settings)
+    app.state.hub = hub
+    app.state.registry = registry
+
+    # ---------- REST ----------
+    @app.get("/health")
+    def health():
+        return {"ok": True, "model": settings.model, "version": __version__, "port": settings.port}
+
+    @app.get("/api/sessions")
+    def list_sessions():
+        return [s.to_json() for s in store.list()]
+
+    @app.post("/api/sessions")
+    async def create_session(body: dict):
+        ws = _validate_workspace(str(body.get("workspace") or Path.home()))
+        source = body.get("source") if body.get("source") in ("app", "terminal", "jarvis") else "app"
+        s = store.create(ws, source)
+        await hub.broadcast_global({"type": "session_created", "session": s.to_json()})
+        return s.to_json()
+
+    @app.get("/api/sessions/{sid}")
+    def get_session(sid: str):
+        s = store.get(sid)
+        if s is None:
+            raise HTTPException(404, "Suhbat topilmadi")
+        return {**s.to_json(), "messages": store.messages(sid)}
+
+    @app.patch("/api/sessions/{sid}")
+    async def patch_session(sid: str, body: dict):
+        if store.get(sid) is None:
+            raise HTTPException(404, "Suhbat topilmadi")
+        if "title" in body:
+            store.rename(sid, str(body["title"]))
+        if "workspace" in body:
+            rt = hub.runtimes.get(sid)
+            if rt and rt.busy:
+                raise HTTPException(409, "Agent band — papkani keyin almashtiring")
+            store.set_workspace(sid, _validate_workspace(str(body["workspace"])))
+            hub.drop(sid)
+        s = store.get(sid)
+        await hub.broadcast_global({"type": "session_updated", "session": s.to_json()})
+        return s.to_json()
+
+    @app.delete("/api/sessions/{sid}")
+    async def delete_session(sid: str):
+        hub.drop(sid)
+        store.delete(sid)
+        await hub.broadcast_global({"type": "session_deleted", "id": sid})
+        return {"ok": True}
+
+    @app.post("/api/focus/{sid}")
+    async def focus(sid: str):
+        await hub.broadcast_global({"type": "focus_session", "id": sid})
+        return {"ok": True}
+
+    @app.get("/api/tools")
+    def tools():
+        return [
+            {"name": n, "description": registry.spec(n).description, "risk": registry.spec(n).risk,
+             "source": _tool_source(registry.spec(n))}
+            for n in registry.names()
+        ]
+
+    @app.get("/api/skills")
+    def skills():
+        return [{"name": s.name, "description": s.description, "path": str(s.path)} for s in all_skills(settings)]
+
+    @app.get("/api/mcp")
+    def get_mcp():
+        f = settings.home / "mcp.json"
+        return {"text": f.read_text(encoding="utf-8") if f.is_file() else EMPTY_MCP}
+
+    @app.put("/api/mcp")
+    def put_mcp(body: dict):
+        text = str(body.get("text", ""))
+        try:
+            data = json.loads(text)
+            if not isinstance(data, dict) or not isinstance(data.get("mcpServers", {}), dict):
+                raise ValueError("mcpServers obyekt boʻlishi kerak")
+        except ValueError as e:
+            raise HTTPException(400, f"JSON xatosi: {e}") from None
+        settings.home.mkdir(parents=True, exist_ok=True)
+        (settings.home / "mcp.json").write_text(text, encoding="utf-8")
+        return {"ok": True, "eslatma": "Oʻzgarish server qayta ishga tushganda kuchga kiradi"}
+
+    @app.post("/api/ask")
+    async def ask(body: dict):
+        text = str(body.get("text", "")).strip()
+        if not text:
+            raise HTTPException(400, "text boʻsh")
+        ws = _validate_workspace(str(body.get("workspace") or Path.home()))
+        s = store.create(ws, "jarvis")
+        await hub.broadcast_global({"type": "session_created", "session": s.to_json()})
+        rt = hub.runtime(s.id)
+        ok, answer = await hub.run_turn(rt, text)
+        return {"ok": ok, "text": answer, "session_id": s.id}
+
+    # ---------- WebSocket ----------
+    @app.websocket("/ws/events")
+    async def ws_events(ws: WebSocket):
+        await ws.accept()
+        hub.global_clients.add(ws)
+        try:
+            while True:
+                await ws.receive_text()
+        except WebSocketDisconnect:
+            pass
+        finally:
+            hub.global_clients.discard(ws)
+
+    @app.websocket("/ws/{sid}")
+    async def ws_session(ws: WebSocket, sid: str):
+        await ws.accept()
+        rt = hub.runtime(sid)
+        if rt is None:
+            await ws.send_json(Error(f"Suhbat topilmadi: {sid}").to_json())
+            await ws.close()
+            return
+        rt.clients.add(ws)
+        try:
+            await ws.send_json({
+                "type": "history", "messages": store.messages(sid), "session": store.get(sid).to_json(),
+                "busy": rt.busy, "auto_approve": rt.settings.auto_approve, "model": rt.settings.model,
+            })
+            while True:
+                msg = await ws.receive_json()
+                kind = msg.get("type")
+                if kind == "user":
+                    text = str(msg.get("text", "")).strip()
+                    if not text:
+                        continue
+                    if rt.busy:
+                        await ws.send_json(Error("Agent band, kuting yoki toʻxtating").to_json())
+                        continue
+                    rt.busy = True
+                    rt.task = asyncio.create_task(hub.run_turn(rt, text))
+                elif kind == "approve":
+                    fut = rt.approvals.get(str(msg.get("id")))
+                    if fut and not fut.done():
+                        fut.set_result(bool(msg.get("allow")))
+                elif kind == "command":
+                    await hub.command(rt, str(msg.get("name")), msg.get("arg"))
+        except (WebSocketDisconnect, json.JSONDecodeError):
+            pass
+        finally:
+            rt.clients.discard(ws)
+
+    # ---------- ilova sahifasi ----------
+    if STATIC.is_dir():
+        app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.get("/")
+    def index():
+        page = STATIC / "index.html"
+        if page.is_file():
+            return FileResponse(page)
+        return HTMLResponse("<h1>Elnazariy server ishlayapti</h1>")
+
+    return GuardMiddleware(app, settings)

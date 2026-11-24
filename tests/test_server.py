@@ -1,0 +1,299 @@
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from elnazariy.agent.loop import Agent
+from elnazariy.runtime import build_registry
+from elnazariy.server.app import create_app
+from elnazariy.store import SessionStore
+from elnazariy.tools import files
+from elnazariy.tools.registry import Registry, ToolContext, collect_tools
+from tests.fakes import FakeLLM, call_tool, say
+
+HOST = {"host": "127.0.0.1:8765"}
+
+
+class LocalClient(TestClient):
+    """Starlette TestClient WebSocket'da Host=testserver yuboradi; haqiqiy mijoz 127.0.0.1:port yuboradi."""
+
+    def websocket_connect(self, url, *args, headers=None, **kwargs):
+        return super().websocket_connect(url, *args, headers={**HOST, **(headers or {})}, **kwargs)
+
+
+@pytest.fixture
+def ws_dir(tmp_path):
+    d = tmp_path / "ish"
+    d.mkdir()
+    (d / "a.py").write_text("print('salom')\n", encoding="utf-8")
+    return d
+
+
+@pytest.fixture
+def env(settings, tmp_path):
+    store = SessionStore(tmp_path / "e.db")
+    llm = FakeLLM([])
+    registry = Registry()
+    for fn in collect_tools(files):
+        registry.add(fn)
+
+    from elnazariy.runtime import default_agent_factory
+
+    real_factory = default_agent_factory(settings, registry)
+
+    def agent_factory(session, sess_settings, approve):
+        agent = real_factory(session, sess_settings, approve)  # haqiqiy ctx/approve ulanishi
+        agent.llm = llm
+        agent.system_prompt = lambda: "SYS"
+        return agent
+
+    app = create_app(settings, store, agent_factory, registry=registry)
+    client = LocalClient(app, base_url="http://127.0.0.1:8765")
+    return client, store, llm
+
+
+def collect_until(ws, end_types=("done", "error"), limit=50):
+    out = []
+    for _ in range(limit):
+        m = ws.receive_json()
+        out.append(m)
+        if m["type"] in end_types:
+            break
+    return out
+
+
+def test_health(env, settings):
+    client, _, _ = env
+    r = client.get("/health")
+    assert r.status_code == 200 and r.json()["ok"] is True and r.json()["model"] == settings.model
+
+
+def test_create_session_broadcasts_to_events(env, ws_dir):
+    client, store, _ = env
+    with client.websocket_connect("/ws/events") as ev:
+        r = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "terminal"})
+        assert r.status_code == 200
+        sid = r.json()["id"]
+        msg = ev.receive_json()
+        assert msg["type"] == "session_created" and msg["session"]["id"] == sid
+    assert [s["id"] for s in client.get("/api/sessions").json()] == [sid]
+
+
+def test_create_session_bad_workspace(env, tmp_path):
+    client, _, _ = env
+    r = client.post("/api/sessions", json={"workspace": str(tmp_path / "yoq"), "source": "app"})
+    assert r.status_code == 400 and "topilmadi" in r.json()["detail"]
+
+
+def test_two_clients_receive_same_events_and_history_saved(env, ws_dir):
+    client, store, llm = env
+    llm.script += [call_tool("read_file", {"path": "a.py"}), say("Fayl salom chiqaradi")]
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    with client.websocket_connect(f"/ws/{sid}") as a, client.websocket_connect(f"/ws/{sid}") as b:
+        assert a.receive_json()["type"] == "history"
+        assert b.receive_json()["type"] == "history"
+        a.send_json({"type": "user", "text": "a.py ni oʻqi"})
+        ea, eb = collect_until(a), collect_until(b)
+    assert [m["type"] for m in ea] == [m["type"] for m in eb]
+    assert ea[0] == {"type": "user_echo", "text": "a.py ni oʻqi"}
+    assert ea[-1]["type"] == "done" and ea[-1]["text"] == "Fayl salom chiqaradi"
+    roles = [m["role"] for m in store.messages(sid)]
+    assert roles == ["user", "assistant", "tool", "assistant"]
+    assert store.get(sid).title == "a.py ni oʻqi"
+
+
+def test_history_on_reconnect(env, ws_dir):
+    client, store, llm = env
+    llm.script += [say("birinchi javob")]
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    with client.websocket_connect(f"/ws/{sid}") as a:
+        a.receive_json()
+        a.send_json({"type": "user", "text": "salom"})
+        collect_until(a)
+    with client.websocket_connect(f"/ws/{sid}") as a:
+        h = a.receive_json()
+        assert h["type"] == "history" and [m["content"] for m in h["messages"]] == ["salom", "birinchi javob"]
+        assert h["session"]["id"] == sid and h["busy"] is False
+
+
+def test_approval_comes_after_tool_start(env, ws_dir):
+    client, store, llm = env
+    llm.script += [call_tool("write_file", {"path": "o.txt", "content": "x"}), say("ok")]
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    with client.websocket_connect(f"/ws/{sid}") as a:
+        a.receive_json()
+        a.send_json({"type": "user", "text": "yoz"})
+        msgs = collect_until(a, end_types=("approval",))
+        assert [m["type"] for m in msgs] == ["user_echo", "tool_start", "approval"]
+        a.send_json({"type": "approve", "id": msgs[-1]["id"], "allow": False})
+        collect_until(a)
+
+
+def test_approval_denied(env, ws_dir):
+    client, store, llm = env
+    llm.script += [call_tool("write_file", {"path": "b.txt", "content": "x"}), say("bekor qilindi")]
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    with client.websocket_connect(f"/ws/{sid}") as a:
+        a.receive_json()
+        a.send_json({"type": "user", "text": "yoz"})
+        msgs = collect_until(a, end_types=("approval",))
+        ap = msgs[-1]
+        assert ap["tool"] == "write_file" and "b.txt" in ap["summary"]
+        a.send_json({"type": "approve", "id": ap["id"], "allow": False})
+        rest = collect_until(a)
+    end = [m for m in rest if m["type"] == "tool_end"][0]
+    assert end["ok"] is False and "rad etildi" in end["output"]
+    assert not (ws_dir / "b.txt").exists()
+
+
+def test_approval_allowed(env, ws_dir):
+    client, store, llm = env
+    llm.script += [call_tool("write_file", {"path": "b.txt", "content": "x"}), say("yozildi")]
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    with client.websocket_connect(f"/ws/{sid}") as a:
+        a.receive_json()
+        a.send_json({"type": "user", "text": "yoz"})
+        ap = collect_until(a, end_types=("approval",))[-1]
+        a.send_json({"type": "approve", "id": ap["id"], "allow": True})
+        collect_until(a)
+    assert (ws_dir / "b.txt").read_text(encoding="utf-8") == "x"
+
+
+def test_auto_command_skips_approval(env, ws_dir):
+    client, store, llm = env
+    llm.script += [call_tool("write_file", {"path": "c.txt", "content": "y"}), say("ok")]
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    with client.websocket_connect(f"/ws/{sid}") as a:
+        a.receive_json()
+        a.send_json({"type": "command", "name": "avto", "arg": True})
+        assert a.receive_json() == {"type": "settings", "auto_approve": True, "model": "qwen3.5:4b"}
+        a.send_json({"type": "user", "text": "yoz"})
+        msgs = collect_until(a)
+    assert "approval" not in [m["type"] for m in msgs]
+    assert (ws_dir / "c.txt").exists()
+
+
+def test_busy_rejects_second_message(env, ws_dir):
+    client, store, llm = env
+    llm.script += [call_tool("write_file", {"path": "d.txt", "content": "z"}), say("ok")]
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    with client.websocket_connect(f"/ws/{sid}") as a:
+        a.receive_json()
+        a.send_json({"type": "user", "text": "birinchi"})
+        ap = collect_until(a, end_types=("approval",))[-1]
+        a.send_json({"type": "user", "text": "ikkinchi"})
+        err = a.receive_json()
+        assert err["type"] == "error" and "band" in err["message"]
+        a.send_json({"type": "approve", "id": ap["id"], "allow": False})
+        collect_until(a)
+
+
+def test_stop_command(env, ws_dir):
+    client, store, llm = env
+    llm.script += [call_tool("write_file", {"path": "e.txt", "content": "z"})]
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    with client.websocket_connect(f"/ws/{sid}") as a:
+        a.receive_json()
+        a.send_json({"type": "user", "text": "yoz"})
+        collect_until(a, end_types=("approval",))
+        a.send_json({"type": "command", "name": "stop"})
+        msgs = collect_until(a)
+        assert msgs[-1]["type"] == "error" and "toʻxtatildi" in msgs[-1]["message"].lower()
+    # tarix saqlangan (user xabari bor)
+    assert store.messages(sid)[0]["content"] == "yoz"
+
+
+def test_rename_and_delete(env, ws_dir):
+    client, store, _ = env
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    assert client.patch(f"/api/sessions/{sid}", json={"title": "Yangi nom"}).status_code == 200
+    assert store.get(sid).title == "Yangi nom"
+    assert client.delete(f"/api/sessions/{sid}").status_code == 200
+    assert store.get(sid) is None
+
+
+def test_unknown_session_ws_closes(env):
+    client, _, _ = env
+    with client.websocket_connect("/ws/yoq") as a:
+        m = a.receive_json()
+        assert m["type"] == "error" and "topilmadi" in m["message"]
+
+
+def test_tools_and_skills_endpoints(env):
+    client, _, _ = env
+    tools = client.get("/api/tools").json()
+    assert {"name": "read_file", "risk": "read", "source": "ichki"}.items() <= tools[[t["name"] for t in tools].index("read_file")].items()
+    skills = client.get("/api/skills").json()
+    assert any(s["name"] == "excel-tahlil" for s in skills)
+
+
+def test_mcp_config_roundtrip(env, settings):
+    client, _, _ = env
+    assert client.get("/api/mcp").json() == {"text": '{\n  "mcpServers": {}\n}'}
+    good = json.dumps({"mcpServers": {"b": {"command": "x"}}})
+    assert client.put("/api/mcp", json={"text": good}).status_code == 200
+    assert json.loads((settings.home / "mcp.json").read_text(encoding="utf-8"))["mcpServers"]["b"]["command"] == "x"
+    bad = client.put("/api/mcp", json={"text": "{buzuq"})
+    assert bad.status_code == 400
+
+
+def test_ask_endpoint(env, ws_dir):
+    client, store, llm = env
+    llm.script += [say("Toshkent poytaxt")]
+    r = client.post("/api/ask", json={"text": "Poytaxt?", "workspace": str(ws_dir)})
+    assert r.status_code == 200 and r.json()["text"] == "Toshkent poytaxt"
+    assert store.get(r.json()["session_id"]).source == "jarvis"
+
+
+def test_ask_denies_approval_when_no_client(env, ws_dir):
+    client, store, llm = env
+    llm.script += [call_tool("write_file", {"path": "j.txt", "content": "x"}), say("yozolmadim")]
+    r = client.post("/api/ask", json={"text": "yoz", "workspace": str(ws_dir)})
+    assert r.json()["text"] == "yozolmadim" and not (ws_dir / "j.txt").exists()
+
+
+def test_focus_broadcast(env, ws_dir):
+    client, _, _ = env
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "terminal"}).json()["id"]
+    with client.websocket_connect("/ws/events") as ev:
+        client.post(f"/api/focus/{sid}")
+        assert ev.receive_json() == {"type": "focus_session", "id": sid}
+
+
+# ---------- xavfsizlik ----------
+
+def test_foreign_origin_websocket_rejected(env, ws_dir):
+    client, _, _ = env
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    with pytest.raises(Exception):
+        with client.websocket_connect(f"/ws/{sid}", headers={"origin": "http://yomon-sayt.uz"}) as a:
+            a.receive_json()
+
+
+def test_foreign_origin_post_rejected(env, ws_dir):
+    client, _, _ = env
+    r = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"},
+                    headers={"origin": "http://yomon-sayt.uz"})
+    assert r.status_code == 403
+
+
+def test_dns_rebinding_host_rejected(env):
+    client, _, _ = env
+    r = client.get("/api/sessions", headers={"host": "yomon-sayt.uz"})
+    assert r.status_code == 403
+
+
+def test_own_origin_allowed(env, ws_dir):
+    client, _, _ = env
+    r = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"},
+                    headers={"origin": "http://127.0.0.1:8765"})
+    assert r.status_code == 200
+
+
+def test_build_registry_has_all_builtin_tools(settings):
+    names = set(build_registry(settings).names())
+    expected = {"read_file", "list_dir", "glob", "grep", "write_file", "edit_file", "make_dir", "run_command",
+                "math_solve", "lint", "security_scan", "deps_audit", "run_tests", "run_python", "data_query",
+                "data_profile", "data_export", "excel_read", "excel_write", "word_read", "word_write", "word_edit",
+                "uz_convert", "word_convert", "excel_convert", "todo", "delegate", "remember", "load_skill"}
+    assert expected <= names
