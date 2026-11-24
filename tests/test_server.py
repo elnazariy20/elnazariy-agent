@@ -1,4 +1,4 @@
-import json
+﻿import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -250,6 +250,35 @@ def test_ask_denies_approval_when_no_client(env, ws_dir):
     llm.script += [call_tool("write_file", {"path": "j.txt", "content": "x"}), say("yozolmadim")]
     r = client.post("/api/ask", json={"text": "yoz", "workspace": str(ws_dir)})
     assert r.json()["text"] == "yozolmadim" and not (ws_dir / "j.txt").exists()
+
+
+def test_models_endpoint(env, settings):
+    import respx
+
+    client, _, _ = env
+    with respx.mock(assert_all_mocked=False, assert_all_called=False) as m:
+        m.route(host="testserver").pass_through()
+        m.route(host="127.0.0.1", port=8765).pass_through()
+        m.get(f"{settings.ollama_url}/api/tags").respond(json={"models": [
+            {"name": "qwen3.5:4b", "size": 3_300_000_000}, {"name": "nomic-embed-text", "size": 270_000_000}]})
+        r = client.get("/api/models")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["current"] == "qwen3.5:4b"
+    assert {"name": "qwen3.5:4b", "size_gb": 3.3} in data["models"]
+
+
+def test_models_endpoint_ollama_down(env, settings):
+    import httpx
+    import respx
+
+    client, _, _ = env
+    with respx.mock(assert_all_mocked=False, assert_all_called=False) as m:
+        m.route(host="testserver").pass_through()
+        m.route(host="127.0.0.1", port=8765).pass_through()
+        m.get(f"{settings.ollama_url}/api/tags").mock(side_effect=httpx.ConnectError("x"))
+        r = client.get("/api/models")
+    assert r.status_code == 200 and r.json()["models"] == [] and "Ollama" in r.json()["error"]
 
 
 def test_focus_broadcast(env, ws_dir):

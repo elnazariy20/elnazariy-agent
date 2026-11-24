@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Elnazariy</title>
+<link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="/static/vendor/hljs-dark.min.css" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="/static/vendor/hljs-light.min.css" media="(prefers-color-scheme: light)">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="brand"><span class="logo">◆</span> Elnazariy</div>
+    <button id="new-chat" class="primary">＋ Yangi suhbat</button>
+    <button id="open-folder">📁 Papka ochish</button>
+    <input id="search" type="search" placeholder="Suhbatlarni qidirish…" autocomplete="off">
+    <ul id="sessions"></ul>
+    <button id="open-settings" class="ghost">⚙ Sozlamalar</button>
+  </aside>
+
+  <main id="main">
+    <header id="topbar">
+      <button id="ws-path" class="ghost path" title="Ish papkasini almashtirish">—</button>
+      <span class="spacer"></span>
+      <span id="model-name" class="pill">model</span>
+      <label class="switch" title="Ruxsat soʻramasdan bajarish (shu suhbatda)">
+        <input type="checkbox" id="auto"><span>Avto</span>
+      </label>
+    </header>
+
+    <section id="chat">
+      <div id="welcome">
+        <div class="hero">◆</div>
+        <h1>Salom! Men Elnazariy.</h1>
+        <p>Internetsiz ishlaydigan shaxsiy yordamchingiz: fayllar, Word va Excel, katta jadvallar,
+           matematika, bag va xavfsizlik tekshiruvi.</p>
+        <div class="hero-actions">
+          <button id="welcome-folder" class="primary">📁 Papka ochib boshlash</button>
+          <button id="welcome-new">＋ Yangi suhbat</button>
+        </div>
+      </div>
+      <div id="messages"></div>
+    </section>
+
+    <div id="todo-panel" hidden></div>
+
+    <footer id="composer">
+      <div id="status" hidden><span class="dot"></span> Elnazariy ishlayapti…</div>
+      <div class="row">
+        <textarea id="input" rows="1" placeholder="Xabar yozing… (Enter — yuborish, Shift+Enter — yangi qator)"></textarea>
+        <button id="send" class="primary">Yuborish</button>
+        <button id="stop" class="danger" hidden>Toʻxtatish</button>
+      </div>
+    </footer>
+  </main>
+</div>
+
+<div id="settings" class="overlay" hidden>
+  <div class="sheet">
+    <header><h2>Sozlamalar</h2><button id="close-settings" class="ghost">✕</button></header>
+    <nav class="tabs">
+      <button data-tab="model" class="active">Model</button>
+      <button data-tab="tools">Asboblar</button>
+      <button data-tab="skills">Skilllar</button>
+      <button data-tab="mcp">MCP</button>
+    </nav>
+    <div class="tab" id="tab-model"></div>
+    <div class="tab" id="tab-tools" hidden></div>
+    <div class="tab" id="tab-skills" hidden></div>
+    <div class="tab" id="tab-mcp" hidden>
+      <p class="muted">MCP serverlari (Claude bilan bir xil format). Oʻzgarish server qayta ishga tushganda kuchga kiradi.</p>
+      <div id="mcp-status"></div>
+      <textarea id="mcp-text" spellcheck="false"></textarea>
+      <div class="row-end"><span id="mcp-msg" class="muted"></span><button id="mcp-save" class="primary">Saqlash</button></div>
+    </div>
+  </div>
+</div>
+
+<div id="modal" class="overlay" hidden>
+  <div class="dialog">
+    <h3 id="modal-title"></h3>
+    <p id="modal-text" class="muted"></p>
+    <input id="modal-input" type="text">
+    <div class="row-end">
+      <button id="modal-cancel">Bekor qilish</button>
+      <button id="modal-ok" class="primary">OK</button>
+    </div>
+  </div>
+</div>
+
+<div id="ctxmenu" hidden>
+  <button data-act="rename">✎ Qayta nomlash</button>
+  <button data-act="delete" class="danger-text">🗑 Oʻchirish</button>
+</div>
+
+<script src="/static/vendor/marked.min.js"></script>
+<script src="/static/vendor/katex/katex.min.js"></script>
+<script src="/static/vendor/katex/auto-render.min.js"></script>
+<script src="/static/vendor/highlight.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -195,7 +195,21 @@ def create_app(settings: Settings, store: SessionStore, agent_factory, registry=
     # ---------- REST ----------
     @app.get("/health")
     def health():
-        return {"ok": True, "model": settings.model, "version": __version__, "port": settings.port}
+        return {"ok": True, "model": settings.model, "version": __version__, "port": settings.port,
+                "home": str(settings.home)}
+
+    @app.get("/api/models")
+    async def models():
+        import httpx
+
+        try:
+            async with httpx.AsyncClient(timeout=3) as http:
+                r = await http.get(f"{settings.ollama_url}/api/tags")
+                items = r.json().get("models", [])
+        except (httpx.HTTPError, ValueError):
+            return {"current": settings.model, "models": [], "error": "Ollama ishlamayapti — modellar roʻyxati yoʻq"}
+        return {"current": settings.model,
+                "models": [{"name": m["name"], "size_gb": round(m.get("size", 0) / 1e9, 1)} for m in items]}
 
     @app.get("/api/sessions")
     def list_sessions():
