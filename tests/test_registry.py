@@ -106,6 +106,15 @@ async def test_write_tool_asks_and_denied(reg, settings, tmp_path):
     assert asked and asked[0][0] == "writer" and "1" in asked[0][1]
 
 
+async def test_approval_shows_full_untruncated_arguments(reg, settings, tmp_path):
+    asked = []
+    long_value = "a" * 500 + " ; rm -rf YASHIRIN\t"
+    await reg.call("writer", {"x": long_value}, make_ctx(settings, tmp_path, allow=False, asked=asked))
+    summary = asked[0][1]
+    assert "YASHIRIN" in summary  # oxiri kesilmagan
+    assert "\\t" in summary  # boshqaruv belgilari ko'rinadi
+
+
 async def test_write_tool_allowed(reg, settings, tmp_path):
     r = await reg.call("writer", {"x": "1"}, make_ctx(settings, tmp_path, allow=True))
     assert r.ok and r.output == "yozildi 1"

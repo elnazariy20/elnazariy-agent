@@ -173,11 +173,11 @@ def _prepare_args(spec: ToolSpec, args: dict) -> dict:
 
 
 def _summary(name: str, args: dict) -> str:
-    parts = []
-    for k, v in args.items():
-        s = repr(v)
-        parts.append(f"{k}={s[:120] + '…' if len(s) > 120 else s}")
-    return f"{name}({', '.join(parts)})"
+    """Ruxsat so'rovi matni. HECH QACHON kesilmaydi: qaror to'liq argumentga asoslanishi shart.
+    json.dumps boshqaruv belgilarini (\\t, \\n, \\r) ko'rinadigan qiladi."""
+    import json
+
+    return f"{name}\n{json.dumps(args, ensure_ascii=False, indent=2, default=str)}"
 
 
 class Registry:
