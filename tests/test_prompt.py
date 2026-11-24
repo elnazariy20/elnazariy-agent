@@ -1,0 +1,168 @@
+import datetime as dt
+
+import pytest
+
+from elnazariy.agent.context import estimate_tokens, trim_history
+from elnazariy.agent.prompt import RULES, build_system_prompt
+from elnazariy.skills import Skill, builtin_skills_dir, load_skills, skill_dirs
+from elnazariy.tools import memory as memory_mod
+from elnazariy.tools import skills_tool
+from elnazariy.tools.registry import Registry, ToolContext, collect_tools
+
+
+@pytest.fixture
+def ws(tmp_path):
+    w = tmp_path / "ish"
+    w.mkdir()
+    return w
+
+
+def test_prompt_contains_rules_date_workspace(settings, ws):
+    p = build_system_prompt(settings, ws, ["read_file", "math_solve"], [])
+    for rule in RULES:
+        assert rule in p
+    assert "Doim oʻzbek tilida (lotin) javob ber." in p
+    assert "Hisob-kitobni oʻzing qilma — math_solve yoki run_python dan foydalan." in p
+    assert str(ws) in p
+    assert dt.date.today().isoformat() in p
+
+
+def test_prompt_includes_memory_and_claude_md(settings, ws):
+    settings.home.mkdir(parents=True)
+    (settings.home / "memory.md").write_text("- foydalanuvchi ismi Elnazar\n", encoding="utf-8")
+    (ws / "CLAUDE.md").write_text("Loyiha qoidasi: testlar majburiy", encoding="utf-8")
+    p = build_system_prompt(settings, ws, [], [])
+    assert "foydalanuvchi ismi Elnazar" in p and "testlar majburiy" in p
+
+
+def test_elnazariy_md_wins_over_claude_md(settings, ws):
+    (ws / "CLAUDE.md").write_text("CLAUDE matni", encoding="utf-8")
+    (ws / "ELNAZARIY.md").write_text("ELNAZARIY matni", encoding="utf-8")
+    p = build_system_prompt(settings, ws, [], [])
+    assert "ELNAZARIY matni" in p and "CLAUDE matni" not in p
+
+
+def test_long_files_are_cut(settings, ws):
+    (ws / "CLAUDE.md").write_text("x" * 10_000, encoding="utf-8")
+    p = build_system_prompt(settings, ws, [], [])
+    assert "x" * 4000 in p and "x" * 4001 not in p
+
+
+def test_prompt_lists_skills(settings, ws):
+    s = Skill(name="excel-tahlil", description="Katta Excel tahlili", path=ws, body="...")
+    p = build_system_prompt(settings, ws, [], [s])
+    assert "excel-tahlil" in p and "Katta Excel tahlili" in p and "load_skill" in p
+
+
+# ---------- kontekst ----------
+
+def _msgs(n, size=100):
+    out = []
+    for i in range(n):
+        out.append({"role": "user", "content": f"savol {i} " + "a" * size})
+        out.append({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "read_file", "arguments": {}}}]})
+        out.append({"role": "tool", "tool_name": "read_file", "content": "n" * size * 10})
+        out.append({"role": "assistant", "content": f"javob {i}"})
+    return out
+
+
+def test_trim_noop_when_fits():
+    h = _msgs(2)
+    assert trim_history(h, 100_000) == h
+
+
+def test_trim_replaces_old_tool_results_first():
+    h = _msgs(10)
+    budget = estimate_tokens(h) // 2
+    t = trim_history(h, budget)
+    assert estimate_tokens(t) <= budget
+    assert t[-1] == h[-1] and t[-4]["content"] == h[-4]["content"]  # oxirgi savol to'liq
+    assert any(m.get("content") == "[eski natija olib tashlandi]" for m in t)
+    assert len(t) == len(h)  # xabarlar hali o'chirilmagan
+
+
+def test_trim_drops_old_messages_and_starts_with_user():
+    h = _msgs(30, size=400)
+    budget = 600
+    t = trim_history(h, budget)
+    assert estimate_tokens(t) <= budget or len(t) <= 4
+    assert t[0]["role"] == "user"
+    assert t[-1] == h[-1]
+    assert "savol 29" in t[0]["content"] or any("savol 29" in m.get("content", "") for m in t)
+
+
+def test_trim_does_not_mutate_input():
+    h = _msgs(10)
+    copy = [dict(m) for m in h]
+    trim_history(h, 100)
+    assert h == copy
+
+
+# ---------- xotira ----------
+
+@pytest.fixture
+def call(settings, ws):
+    reg = Registry()
+    for mod in (memory_mod, skills_tool):
+        for fn in collect_tools(mod):
+            reg.add(fn)
+    settings.auto_approve = True
+
+    async def approve(n, s):
+        return True
+
+    async def emit(e):
+        pass
+
+    ctx = ToolContext(settings=settings, workspace=ws, session_id="s", approve=approve, emit=emit)
+
+    async def _call(_tool, **args):
+        return await reg.call(_tool, args, ctx)
+
+    return _call
+
+
+async def test_remember_appends(call, settings):
+    await call("remember", fact="Foydalanuvchi Excel hisobotlarni yaxshi koʻradi")
+    await call("remember", fact="Ikkinchi fakt")
+    text = (settings.home / "memory.md").read_text(encoding="utf-8")
+    today = dt.date.today().isoformat()
+    assert f"- {today}: Foydalanuvchi Excel hisobotlarni yaxshi koʻradi" in text
+    assert text.count("\n- ") + text.startswith("- ") == 2
+
+
+# ---------- skills ----------
+
+def test_load_skills_parses_and_skips_broken(tmp_path):
+    good = tmp_path / "yaxshi"
+    good.mkdir()
+    (good / "SKILL.md").write_text("---\nname: yaxshi\ndescription: Yaxshi skill\n---\n# Tana\nqadamlar", encoding="utf-8")
+    (good / "misol.py").write_text("x", encoding="utf-8")
+    bad = tmp_path / "buzuq"
+    bad.mkdir()
+    (bad / "SKILL.md").write_text("frontmatter yoq", encoding="utf-8")
+    skills = load_skills(tmp_path)
+    assert [s.name for s in skills] == ["yaxshi"]
+    assert skills[0].description == "Yaxshi skill" and "qadamlar" in skills[0].body
+
+
+def test_builtin_skills_exist():
+    names = {s.name for s in load_skills(builtin_skills_dir())}
+    assert {"hisobot-yozish", "excel-tahlil", "bag-topish", "xavfsizlik-tekshiruvi", "matematik-yechim"} <= names
+
+
+def test_user_skill_overrides_builtin(settings):
+    d = settings.home / "skills" / "excel-tahlil"
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text("---\nname: excel-tahlil\ndescription: MENIKI\n---\nx", encoding="utf-8")
+    from elnazariy.skills import all_skills
+
+    s = {x.name: x for x in all_skills(settings)}
+    assert s["excel-tahlil"].description == "MENIKI"
+
+
+async def test_load_skill_tool(call):
+    r = await call("load_skill", name="excel-tahlil")
+    assert r.ok and "data_profile" in r.output
+    r2 = await call("load_skill", name="yoq-skill")
+    assert not r2.ok and "excel-tahlil" in r2.output
