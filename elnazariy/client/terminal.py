@@ -357,6 +357,7 @@ async def run_terminal(base: str, session_id: str, home: Path) -> None:
                         return
 
             switch = False
+            sent_any = False
             try:
                 while True:
                     try:
@@ -404,9 +405,13 @@ async def run_terminal(base: str, session_id: str, home: Path) -> None:
                         control.get_nowait()
                     text, files = parse_attachments(text, sess["workspace"])
                     renderer.sent(text)
+                    sent_any = True
                     await ws.send(json.dumps({"type": "user", "text": text, "files": files}))
                     await wait_turn()
             finally:
                 recv_task.cancel()
+                renderer.spin_stop()
+                old_id = sess["id"]
+                await cleanup_empty_session(base, old_id, sent_any or bool(first.get("messages")))
             if not switch:
                 return
