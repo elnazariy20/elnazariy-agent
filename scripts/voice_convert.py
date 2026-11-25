@@ -13,7 +13,10 @@ from transformers import WhisperProcessor
 
 def main(repo: str, out: str, quant: str = "float16") -> None:
     out_dir = Path(out)
-    src = snapshot_download(repo, allow_patterns=["*.json", "*.txt", "*.safetensors", "*.model"])
+    if Path(repo).is_dir():  # oldindan yuklangan papka (sekin internetda curl -C - bilan davom ettirib yuklash mumkin)
+        src = repo
+    else:
+        src = snapshot_download(repo, allow_patterns=["*.json", "*.txt", "*.safetensors", "*.model"])
     print("yuklandi:", src)
     TransformersConverter(src).convert(str(out_dir), quantization=quant, force=True)
     # faster-whisper tokenizer.json va preprocessor_config.json ni model yonida kutadi
