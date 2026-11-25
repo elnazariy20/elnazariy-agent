@@ -30,6 +30,7 @@ TOOL_GUIDE = """\
 - Rasm (skrinshot, chizma, jadval rasmi): view_image; foydalanuvchi biriktirgan rasm xabarning oʻzida koʻrinadi
 - Kirill↔lotin: uz_convert, word_convert, excel_convert
 - Kod sifati: lint (bag), security_scan (zaiflik), deps_audit, run_tests
+- Git: git_status, git_diff (tahrirdan keyin tekshir), git_log, git_commit, git_undo_file (notoʻgʻri tahrirni qaytarish)
 - Buyruqlar: run_command (PowerShell); katta ishni boʻlish: delegate; reja: todo; eslab qolish: remember"""
 
 

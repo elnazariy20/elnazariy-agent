@@ -19,12 +19,24 @@ def parse_pages(spec: str | None, total: int) -> list[int]:
         return list(range(1, min(total, MAX_PAGES) + 1))
     pages: list[int] = []
     for part in str(spec).replace(" ", "").split(","):
+        if len(pages) >= MAX_PAGES:
+            break
         if "-" in part:
             a, b = part.split("-", 1)
-            pages += range(int(a), int(b) + 1)
+            # oraliq kengaytirishdan OLDIN cheklanadi ("1-999999999" xotirani to'ldirmasin)
+            lo, hi = max(1, int(a)), min(total, int(b), max(1, int(a)) + MAX_PAGES - 1)
+            pages += range(lo, hi + 1)
         elif part:
             pages.append(int(part))
     return [p for p in dict.fromkeys(pages) if 1 <= p <= total][:MAX_PAGES]
+
+
+MAX_PIXELS = 20_000_000  # ~20 MP: ulkan sahifali PDF (render bombasi) xotirani to'ldirmasin
+
+
+def render_scale(width_pt: float, height_pt: float, preferred: float = 1.5) -> float:
+    area = max(1.0, width_pt * height_pt)
+    return min(preferred, (MAX_PIXELS / area) ** 0.5)
 
 
 def extract_pdf_text(path: Path, pages: list[int] | None = None) -> tuple[int, list[tuple[int, str]]]:
@@ -92,16 +104,18 @@ def pdf_page_image(ctx, path: str, page: int = 1) -> ToolResult:
         doc = pdfium.PdfDocument(str(p))
     except Exception as e:  # noqa: BLE001
         return _open_error(path, e)
+    # chiqish yo'li ham qo'riqchidan o'tadi (kesh papkasi symlink bo'lsa workspace'dan tashqariga yozilmasin)
+    out = resolve_path(f"{CACHE_DIR}/{p.stem}_s{page}.png", ctx.workspace, write=True)
     try:
         total = len(doc)
         if not 1 <= page <= total:
             return ToolResult(False, f"PDF da {total} ta sahifa bor; page 1..{total} boʻlishi kerak")
-        image = doc[page - 1].render(scale=1.5).to_pil()
+        pg = doc[page - 1]
+        w, h = pg.get_size()
+        image = pg.render(scale=render_scale(w, h)).to_pil()
     finally:
         doc.close()
-    out_dir = Path(ctx.workspace) / CACHE_DIR
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out = out_dir / f"{p.stem}_s{page}.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
     image.save(out)
     name = rel(out, ctx.workspace)
     return ToolResult(True, f"Sahifa {page}/{total} rasmga aylantirildi: {name}. Endi view_image(path='{name}') bilan oʻqi.",

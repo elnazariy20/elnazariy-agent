@@ -469,5 +469,6 @@ def test_build_registry_has_all_builtin_tools(settings):
                 "math_solve", "lint", "security_scan", "deps_audit", "run_tests", "run_python", "data_query",
                 "data_profile", "data_export", "excel_read", "excel_write", "word_read", "word_write", "word_edit",
                 "uz_convert", "word_convert", "excel_convert", "todo", "delegate", "remember", "load_skill",
-                "index_folder", "search_docs", "view_image", "pdf_read", "pdf_page_image"}
+                "index_folder", "search_docs", "view_image", "pdf_read", "pdf_page_image",
+                "git_status", "git_diff", "git_log", "git_commit", "git_undo_file"}
     assert expected <= names

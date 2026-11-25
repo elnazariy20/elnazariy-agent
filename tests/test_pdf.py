@@ -109,6 +109,35 @@ async def test_broken_pdf(call, tmp_path):
     assert not r.ok and "ochib boʻlmadi" in r.output
 
 
+def test_huge_page_range_is_clamped_without_expanding():
+    import time
+
+    t0 = time.time()
+    assert pdf.parse_pages("1-999999999", 5) == [1, 2, 3, 4, 5]
+    assert pdf.parse_pages("3-2", 5) == []
+    assert time.time() - t0 < 0.5  # milliardlik ro'yxat yaratilmaydi
+
+
+async def test_page_image_refuses_symlinked_cache(call, tmp_path, tmp_path_factory):
+    import os
+
+    make_text_pdf(tmp_path / "h.pdf", ["x"])
+    outside = tmp_path_factory.mktemp("tashqi")
+    try:
+        os.symlink(outside, tmp_path / pdf.CACHE_DIR, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink yaratishga ruxsat yo'q")
+    r = await call("pdf_page_image", path="h.pdf", page=1)
+    assert not r.ok and "Ruxsat" in r.output
+    assert list(outside.iterdir()) == []
+
+
+def test_render_scale_respects_pixel_budget():
+    assert pdf.render_scale(612, 792) == 1.5  # oddiy A4/Letter
+    s = pdf.render_scale(14400, 14400)  # PDF maksimal sahifa o'lchami
+    assert 14400 * s * 14400 * s <= pdf.MAX_PIXELS
+
+
 def test_rag_extracts_pdf_text(tmp_path):
     from elnazariy.tools.rag import extract_text
 
