@@ -54,7 +54,7 @@ class Agent:
     def load_history(self, messages: list[dict]) -> None:
         self.history = list(messages)
 
-    async def run(self, user_text: str) -> AsyncIterator[Event]:
+    async def run(self, user_text: str, images: list[str] | None = None) -> AsyncIterator[Event]:
         queue: asyncio.Queue[Event] = asyncio.Queue()
 
         async def emit(event: Event) -> None:
@@ -62,7 +62,7 @@ class Agent:
 
         ctx = self.ctx_factory(emit)
         ctx.agent = self
-        task = asyncio.create_task(self._guarded_loop(user_text, ctx, emit))
+        task = asyncio.create_task(self._guarded_loop(user_text, ctx, emit, images))
         try:
             while True:
                 event = await queue.get()
@@ -78,9 +78,9 @@ class Agent:
                 except (asyncio.CancelledError, Exception):  # noqa: BLE001
                     pass
 
-    async def _guarded_loop(self, user_text: str, ctx: ToolContext, emit: Emit) -> None:
+    async def _guarded_loop(self, user_text: str, ctx: ToolContext, emit: Emit, images=None) -> None:
         try:
-            await self._loop(user_text, ctx, emit)
+            await self._loop(user_text, ctx, emit, images)
         except asyncio.CancelledError:
             raise
         except OllamaUnavailable as e:
@@ -89,8 +89,11 @@ class Agent:
             traceback.print_exc()
             await emit(Error(f"Ichki xato ({type(e).__name__}): {e}"))
 
-    async def _loop(self, user_text: str, ctx: ToolContext, emit: Emit) -> None:
-        self.history.append({"role": "user", "content": user_text})
+    async def _loop(self, user_text: str, ctx: ToolContext, emit: Emit, images=None) -> None:
+        message = {"role": "user", "content": user_text}
+        if images:
+            message["images"] = list(images)  # yo'llar; base64 ga Ollama mijozi o'giradi
+        self.history.append(message)
         max_steps = self.settings.max_steps
         retry_at: int | None = None  # tuzatish so'rovi (til yoki soxta da'vo) qo'shilgan joy — bir martalik
         changed = False  # shu navbatda fayl/tizim haqiqatan o'zgartirildimi (write/exec asbobi muvaffaqiyatli)

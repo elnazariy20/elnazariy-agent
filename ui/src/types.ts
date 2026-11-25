@@ -17,6 +17,7 @@ export interface TodoItem {
 export interface HistoryMessage {
   role: "user" | "assistant" | "tool";
   content: string;
+  images?: string[];
   tool_name?: string;
   tool_calls?: { function: { name: string; arguments: Record<string, unknown> } }[];
 }
@@ -24,7 +25,7 @@ export interface HistoryMessage {
 // Serverdan keladigan hodisalar (elnazariy/agent/events.py bilan mos)
 export type ServerEvent =
   | { type: "history"; messages: HistoryMessage[]; busy: boolean; auto_approve: boolean; model: string; session?: Session }
-  | { type: "user_echo"; text: string }
+  | { type: "user_echo"; text: string; files?: string[] }
   | { type: "text"; text: string }
   | { type: "thinking"; text: string }
   | { type: "tool_start"; id: string; name: string; args: Record<string, unknown> }

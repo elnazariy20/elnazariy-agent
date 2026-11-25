@@ -140,6 +140,25 @@ def test_completer_slash_commands_and_files(tmp_path):
     assert [c.text for c in comp.get_completions(Document("oddiy matn"), None)] == []
 
 
+def test_parse_attachments(tmp_path):
+    from elnazariy.client.terminal import parse_attachments
+
+    (tmp_path / "rasm.png").write_bytes(b"x")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "h.pdf").write_bytes(b"x")
+    text, files = parse_attachments("@rasm.png va @docs/h.pdf ni solishtir, @yoq.txt esa yo'q", tmp_path)
+    assert files == ["rasm.png", "docs/h.pdf"]
+    assert text == "rasm.png va docs/h.pdf ni solishtir, @yoq.txt esa yo'q"
+    assert parse_attachments("email@misol.uz", tmp_path) == ("email@misol.uz", [])
+
+
+def test_user_echo_with_files_shows_attachments():
+    r, con = make()
+    r.handle({"type": "user_echo", "text": "bu nima?", "files": ["biriktirmalar/r.png"]})
+    out = text(con)
+    assert "📎 biriktirmalar/r.png" in out
+
+
 def test_help_is_uzbek_and_lists_commands():
     for cmd in ("/yordam", "/yangi", "/avto", "/model", "/skill", "/xotira", "/chiqish"):
         assert cmd in HELP

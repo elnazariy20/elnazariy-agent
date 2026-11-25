@@ -99,7 +99,22 @@ export function ChatView({ items, onDecide, onOpenFile }: Props) {
         {items.map((it) => {
           switch (it.kind) {
             case "user":
-              return <div key={it.key} className="msg user"><div className="bubble">{it.text}</div></div>;
+              return (
+                <div key={it.key} className="msg user">
+                  <div className="bubble">
+                    {it.text}
+                    {!!it.files?.length && (
+                      <div className="bubble-files">
+                        {it.files.map((f) => (
+                          <button key={f} className="chip" onClick={() => onOpenFile(f)}>
+                            {/\.(png|jpe?g|webp|gif|bmp)$/i.test(f) ? "🖼" : "📎"} {f.split("/").pop()}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
             case "assistant":
               return <div key={it.key} className="msg assistant"><Markdown text={it.text} /></div>;
             case "tool":

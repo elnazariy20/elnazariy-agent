@@ -23,10 +23,12 @@ from elnazariy.tools import (
     shell,
     skills_tool,
     uzbek,
+    vision,
 )
 from elnazariy.tools.registry import Registry, ToolContext, collect_tools, load_plugins
 
-BUILTIN_MODULES = (files, shell, mathtool, code_check, pyexec, data, office, uzbek, planning, memory, skills_tool, rag)
+BUILTIN_MODULES = (files, shell, mathtool, code_check, pyexec, data, office, uzbek, planning, memory, skills_tool, rag,
+                   vision)
 
 
 def build_registry(settings: Settings, plugins: bool = True) -> Registry:

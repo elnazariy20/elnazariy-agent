@@ -2,7 +2,7 @@
 import type { HistoryMessage, ServerEvent, TodoItem } from "./types";
 
 export type Item =
-  | { kind: "user"; key: number; text: string }
+  | { kind: "user"; key: number; text: string; files?: string[] }
   | { kind: "assistant"; key: number; text: string; streaming: boolean }
   | {
       kind: "tool"; key: number; id: string | null; name: string; args: Record<string, unknown>;
@@ -39,7 +39,10 @@ function fromHistory(messages: HistoryMessage[]): { items: Item[]; seq: number }
   const pending: number[] = [];
   let seq = 0;
   for (const m of messages) {
-    if (m.role === "user") items.push({ kind: "user", key: seq++, text: m.content });
+    if (m.role === "user") {
+      const files = (m.images ?? []).map((p) => p.split(/[\\/]/).pop() || p);
+      items.push({ kind: "user", key: seq++, text: m.content, ...(files.length ? { files } : {}) });
+    }
     else if (m.role === "assistant") {
       if (m.content) items.push({ kind: "assistant", key: seq++, text: m.content, streaming: false });
       for (const c of m.tool_calls ?? []) {
@@ -74,7 +77,10 @@ export function chatReducer(state: ChatState, ev: ChatAction): ChatState {
       return { ...state, items, seq, busy: ev.busy, auto: ev.auto_approve, model: ev.model, todo: [] };
     }
     case "user_echo":
-      return { ...push({ kind: "user", text: ev.text }, closeStream(state.items)), busy: true };
+      return {
+        ...push({ kind: "user", text: ev.text, ...(ev.files?.length ? { files: ev.files } : {}) }, closeStream(state.items)),
+        busy: true,
+      };
     case "text": {
       const last = state.items[state.items.length - 1];
       if (last && last.kind === "assistant" && last.streaming) {

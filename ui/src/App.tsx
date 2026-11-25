@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { api, desktop, joinPath, wsUrl } from "./api";
+import { api, desktop, joinPath, uploadFile, wsUrl } from "./api";
 import { chatReducer, initialChat } from "./chat";
 import { ChatView, TodoPanel } from "./components/ChatView";
-import { Composer } from "./components/Composer";
+import { type Attachment, Composer } from "./components/Composer";
 import { Dialog, type DialogRequest } from "./components/Dialog";
 import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
@@ -17,6 +17,9 @@ export function App() {
   const [home, setHome] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [dialog, setDialog] = useState<DialogRequest | null>(null);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [uploading, setUploading] = useState(0);
+  const [dragging, setDragging] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   const currentRef = useRef<Session | null>(null);
   currentRef.current = current;
@@ -138,13 +141,33 @@ export function App() {
   };
 
   const sendText = async (text: string) => {
+    const files = attachments.map((a) => a.path);
+    setAttachments([]);
     if (!currentRef.current) {
       const s = await newSession();
       if (!s) return;
-      setTimeout(() => send({ type: "user", text }), 400);
+      setTimeout(() => send({ type: "user", text, files }), 400);
       return;
     }
-    send({ type: "user", text });
+    send({ type: "user", text, files });
+  };
+
+  const addFiles = async (list: File[]) => {
+    if (!list.length) return;
+    let s = currentRef.current;
+    if (!s) s = await newSession();
+    if (!s) return;
+    setUploading((n) => n + list.length);
+    for (const f of list) {
+      try {
+        const path = await uploadFile(s.id, f);
+        setAttachments((prev) => [...prev, { name: f.name || path.split("/").pop() || "fayl", path }]);
+      } catch (e) {
+        dispatch({ type: "error", message: `${f.name}: ${(e as Error).message}` });
+      } finally {
+        setUploading((n) => n - 1);
+      }
+    }
   };
 
   const rename = async (s: Session) => {
@@ -184,7 +207,14 @@ export function App() {
         onSettings={() => setSettingsOpen(true)}
         onShutdown={shutdown}
       />
-      <main id="main">
+      <main
+        id="main"
+        className={dragging ? "dragging" : ""}
+        onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDragging(true); } }}
+        onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
+        onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles(Array.from(e.dataTransfer.files)); }}
+      >
+        {dragging && <div className="drop-hint">📎 Faylni shu yerga tashlang — rasm boʻlsa Elnazariy uni koʻradi</div>}
         <header id="topbar">
           <button className="ghost path" onClick={changeWorkspace} title={current ? `${current.workspace}\n(bosing — papkani almashtirish)` : ""}>
             {current ? `📁 ${current.workspace}` : "—"}
@@ -220,7 +250,16 @@ export function App() {
         )}
 
         <TodoPanel todo={chat.todo} />
-        <Composer busy={chat.busy} onSend={sendText} onStop={() => send({ type: "command", name: "stop" })} focusKey={current?.id} />
+        <Composer
+          busy={chat.busy}
+          attachments={attachments}
+          uploading={uploading}
+          onSend={sendText}
+          onStop={() => send({ type: "command", name: "stop" })}
+          onPickFiles={addFiles}
+          onRemoveAttachment={(path) => setAttachments((prev) => prev.filter((a) => a.path !== path))}
+          focusKey={current?.id}
+        />
       </main>
 
       {settingsOpen && (

@@ -27,7 +27,8 @@ Elnazariy — yordam
   /xotira          doimiy xotirani koʻrsatish
   /papka           joriy ish papkasi
   /chiqish         chiqish (yoki Ctrl+D)
-Alt+Enter — yangi qator, Enter — yuborish, ishlayotganda Ctrl+C — toʻxtatish.
+@fayl — faylni biriktirish (rasm boʻlsa model koʻradi): masalan  @skrinshot.png bu xato nima?
+Tab — buyruq va fayl nomini toʻldirish. Alt+Enter — yangi qator, Enter — yuborish, Ctrl+C — toʻxtatish.
 Ruxsat soʻralganda: h = ha, y = yoʻq."""
 
 MARK = {"kutilmoqda": "☐", "bajarilmoqda": "◐", "bajarildi": "☑"}
@@ -88,6 +89,22 @@ class ElnazariyCompleter(Completer):
     async def get_completions_async(self, document, complete_event):
         for c in self.get_completions(document, complete_event):
             yield c
+
+
+def parse_attachments(text: str, workspace) -> tuple[str, list[str]]:
+    """'@fayl' — ish papkasida mavjud bo'lsa biriktiriladi ('@' olib tashlanadi). Email kabi so'zlarga tegmaydi."""
+    import re
+
+    files: list[str] = []
+
+    def repl(m):
+        rel_path = m.group(2).replace("\\", "/")
+        if (Path(workspace) / rel_path).is_file():
+            files.append(rel_path)
+            return m.group(1) + rel_path
+        return m.group(0)
+
+    return re.sub(r"(^|\s)@([^\s]+)", repl, text), files
 
 
 def parse_command(line: str) -> tuple[str, str] | None:
@@ -192,6 +209,8 @@ class Renderer:
                 self._own.remove(text)
             else:
                 self.c.print(Text(f"› {text}", style="bold"))
+            for f in e.get("files") or []:
+                self.c.print(Text(f"  📎 {f}", style="cyan"))
             self.spin_start()
         elif t == "settings":
             self.auto, self.model = bool(e.get("auto_approve")), e.get("model") or self.model
@@ -372,8 +391,9 @@ async def run_terminal(base: str, session_id: str, home: Path) -> None:
                         pending_skill = ""
                     while not control.empty():  # eskirgan signallar
                         control.get_nowait()
+                    text, files = parse_attachments(text, sess["workspace"])
                     renderer.sent(text)
-                    await ws.send(json.dumps({"type": "user", "text": text}))
+                    await ws.send(json.dumps({"type": "user", "text": text, "files": files}))
                     await wait_turn()
             finally:
                 recv_task.cancel()

@@ -86,6 +86,19 @@ describe("chatReducer", () => {
     expect(s.model).toBe("m");
   });
 
+  it("biriktirilgan fayllar foydalanuvchi xabarida ko'rinadi", () => {
+    const s = run([{ type: "user_echo", text: "bu nima?", files: ["biriktirmalar/r.png"] }]);
+    expect(s.items[0]).toMatchObject({ kind: "user", text: "bu nima?", files: ["biriktirmalar/r.png"] });
+  });
+
+  it("tarixdagi rasmlar fayl nomi bilan tiklanadi", () => {
+    const s = chatReducer(initialChat, {
+      type: "history", busy: false, auto_approve: false, model: "m",
+      messages: [{ role: "user", content: "x", images: ["D:\\ish\\biriktirmalar\\r.png"] }],
+    });
+    expect(s.items[0]).toMatchObject({ kind: "user", files: ["r.png"] });
+  });
+
   it("noma'lum hodisa holatni o'zgartirmaydi", () => {
     expect(chatReducer(initialChat, { type: "nimadir" } as any)).toBe(initialChat);
   });

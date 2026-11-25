@@ -38,6 +38,28 @@ def compute_build() -> str:
             h.update(f"{p.relative_to(PACKAGE).as_posix()}:{p.stat().st_mtime_ns}".encode())
     return h.hexdigest()[:12]
 APPROVAL_TIMEOUT = 300
+MAX_UPLOAD = 25 * 1024 * 1024
+UPLOAD_DIR = "biriktirmalar"
+
+
+def split_attachments(files: list[str] | None, workspace: Path) -> tuple[list[str], list[str], list[str]]:
+    """(rasmlar — to'liq yo'l, boshqa fayllar — nisbiy, qabul qilingan barcha nisbiy yo'llar).
+    Workspace'dan tashqaridagi yoki mavjud bo'lmagan fayllar e'tiborsiz qoldiriladi."""
+    from elnazariy.tools.paths import rel, resolve_path
+    from elnazariy.tools.vision import IMAGE_EXT
+
+    images, others, accepted = [], [], []
+    for f in files or []:
+        try:
+            p = resolve_path(str(f), workspace, write=False)
+        except PermissionError:
+            continue
+        if not p.is_file():
+            continue
+        name = rel(p, workspace)
+        accepted.append(name)
+        (images.append(str(p)) if p.suffix.lower() in IMAGE_EXT else others.append(name))
+    return images, others, accepted
 EMPTY_MCP = '{\n  "mcpServers": {}\n}'
 
 
@@ -148,13 +170,20 @@ class Hub:
 
         return approve
 
-    async def run_turn(self, rt: Runtime, text: str) -> tuple[bool, str]:
+    async def run_turn(self, rt: Runtime, text: str, files: list[str] | None = None) -> tuple[bool, str]:
         rt.busy = True
         start = len(rt.agent.history)
         result: tuple[bool, str] = (False, "Javob yoʻq")
-        await self.broadcast(rt, {"type": "user_echo", "text": text})
+        images, others, accepted = split_attachments(files, Path(rt.session.workspace))
+        echo = {"type": "user_echo", "text": text}
+        if accepted:
+            echo["files"] = accepted
+        await self.broadcast(rt, echo)
+        model_text = text
+        if others:
+            model_text += f"\n\n[Biriktirilgan fayllar (ish papkasida): {', '.join(others)}]"
         try:
-            async for event in rt.agent.run(text):
+            async for event in rt.agent.run(model_text, images=images or None):
                 await self.broadcast(rt, event.to_json())
                 if isinstance(event, Done):
                     result = (True, event.text)
@@ -298,6 +327,31 @@ def create_app(settings: Settings, store: SessionStore, agent_factory, registry=
         await hub.broadcast_global({"type": "session_deleted", "id": sid})
         return {"ok": True}
 
+    @app.post("/api/upload/{sid}")
+    def upload(sid: str, body: dict):
+        """Ilovaga tashlangan faylni ish papkasidagi biriktirmalar/ ga saqlaydi (ustidan yozmaydi)."""
+        import base64
+        import binascii
+
+        s = store.get(sid)
+        if s is None:
+            raise HTTPException(404, "Suhbat topilmadi")
+        name = Path(str(body.get("name", "")).replace("\\", "/")).name.strip() or "fayl"
+        try:
+            data = base64.b64decode(str(body.get("data", "")), validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(400, "Fayl maʼlumoti notoʻgʻri") from None
+        if len(data) > MAX_UPLOAD:
+            raise HTTPException(413, f"Fayl juda katta (maks {MAX_UPLOAD // (1024 * 1024)} MB)")
+        folder = Path(s.workspace) / UPLOAD_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        stem, suffix = Path(name).stem, Path(name).suffix
+        dest, n = folder / name, 2
+        while dest.exists():
+            dest, n = folder / f"{stem} ({n}){suffix}", n + 1
+        dest.write_bytes(data)
+        return {"path": f"{UPLOAD_DIR}/{dest.name}"}
+
     @app.post("/api/focus/{sid}")
     async def focus(sid: str):
         await hub.broadcast_global({"type": "focus_session", "id": sid})
@@ -387,7 +441,8 @@ def create_app(settings: Settings, store: SessionStore, agent_factory, registry=
                         await ws.send_json(Error("Agent band, kuting yoki toʻxtating").to_json())
                         continue
                     rt.busy = True
-                    rt.task = asyncio.create_task(hub.run_turn(rt, text))
+                    files = msg.get("files") if isinstance(msg.get("files"), list) else None
+                    rt.task = asyncio.create_task(hub.run_turn(rt, text, files))
                 elif kind == "approve":
                     fut = rt.approvals.get(str(msg.get("id")))
                     if fut and not fut.done():

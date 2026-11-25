@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import AsyncIterator
 
 import httpx
@@ -32,6 +33,52 @@ class ChatChunk:
     thinking: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)
     done: bool = False
+
+
+IMAGE_MAX = 1024  # px: katta skrinshot ko'rish enkoderida juda ko'p token oladi va sekinlashtiradi
+
+
+def _encode_image(path: str) -> str | None:
+    import base64
+    import io
+
+    from PIL import Image
+
+    try:
+        with Image.open(path) as im:
+            im = im.convert("RGB")
+            im.thumbnail((IMAGE_MAX, IMAGE_MAX))
+            buf = io.BytesIO()
+            im.save(buf, format="PNG")
+    except (OSError, ValueError):
+        return None
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def prepare_messages(messages: list[dict]) -> list[dict]:
+    """Tarixdagi rasm yo'llarini Ollama formatiga (base64) o'giradi. Faqat OXIRGI foydalanuvchi xabaridagi
+    rasmlar yuboriladi; eskilari izoh bilan almashtiriladi (har so'rovda qayta kodlanib kontekstni to'ldirmasin)."""
+    last_user = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=-1)
+    out = []
+    for i, m in enumerate(messages):
+        if not m.get("images"):
+            out.append(m)
+            continue
+        m2 = {k: v for k, v in m.items() if k != "images"}
+        names = [Path(p).name for p in m["images"]]
+        if i == last_user:
+            encoded, missing = [], []
+            for p, name in zip(m["images"], names):
+                data = _encode_image(p)
+                (encoded.append(data) if data else missing.append(name))
+            if encoded:
+                m2["images"] = encoded
+            if missing:
+                m2["content"] = f"{m2.get('content', '')}\n[Rasm topilmadi yoki ochilmadi: {', '.join(missing)}]"
+        else:
+            m2["content"] = f"{m2.get('content', '')}\n[Oldin biriktirilgan rasm: {', '.join(names)}]"
+        out.append(m2)
+    return out
 
 
 def _not_running(settings: Settings) -> OllamaUnavailable:
@@ -103,7 +150,7 @@ class OllamaClient:
         s = self.settings
         body = {
             "model": s.model,
-            "messages": messages,
+            "messages": prepare_messages(messages),
             "stream": True,
             "think": s.think,
             "keep_alive": s.keep_alive,

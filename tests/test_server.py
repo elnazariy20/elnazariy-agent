@@ -326,6 +326,71 @@ def test_warmup_runs_in_background_on_startup(settings, tmp_path):
     assert called == [1]
 
 
+def _b64(data: bytes) -> str:
+    import base64
+
+    return base64.b64encode(data).decode()
+
+
+def test_upload_saves_into_workspace_attachments(env, ws_dir):
+    client, _, _ = env
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    r = client.post(f"/api/upload/{sid}", json={"name": "chizma.png", "data": _b64(b"PNGDATA")})
+    assert r.status_code == 200 and r.json()["path"] == "biriktirmalar/chizma.png"
+    assert (ws_dir / "biriktirmalar" / "chizma.png").read_bytes() == b"PNGDATA"
+    r2 = client.post(f"/api/upload/{sid}", json={"name": "chizma.png", "data": _b64(b"BOSHQA")})
+    assert r2.json()["path"] == "biriktirmalar/chizma (2).png"  # ustidan yozilmaydi
+
+
+def test_upload_name_traversal_is_neutralized(env, ws_dir):
+    client, _, _ = env
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    r = client.post(f"/api/upload/{sid}", json={"name": "..\\..\\yomon.bat", "data": _b64(b"x")})
+    assert r.json()["path"] == "biriktirmalar/yomon.bat"
+    assert not (ws_dir.parent / "yomon.bat").exists()
+
+
+def test_upload_too_big_rejected(env, ws_dir, monkeypatch):
+    from elnazariy.server import app as appmod
+
+    monkeypatch.setattr(appmod, "MAX_UPLOAD", 10)
+    client, _, _ = env
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    r = client.post(f"/api/upload/{sid}", json={"name": "a.txt", "data": _b64(b"x" * 50)})
+    assert r.status_code == 413
+
+
+def test_message_with_attachments(env, ws_dir):
+    from PIL import Image
+
+    client, store, llm = env
+    (ws_dir / "biriktirmalar").mkdir()
+    Image.new("RGB", (8, 8)).save(ws_dir / "biriktirmalar" / "r.png")
+    (ws_dir / "biriktirmalar" / "h.pdf").write_bytes(b"%PDF")
+    llm.script += [say("Rasm qora kvadrat")]
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    with client.websocket_connect(f"/ws/{sid}") as a:
+        a.receive_json()
+        a.send_json({"type": "user", "text": "bular nima?", "files": ["biriktirmalar/r.png", "biriktirmalar/h.pdf"]})
+        msgs = collect_until(a)
+    assert msgs[0] == {"type": "user_echo", "text": "bular nima?", "files": ["biriktirmalar/r.png", "biriktirmalar/h.pdf"]}
+    sent = llm.requests[0][0][-1]
+    assert sent["images"] == [str((ws_dir / "biriktirmalar" / "r.png").resolve())]
+    assert "h.pdf" in sent["content"]  # rasm bo'lmagan fayl matnda eslatiladi
+    assert store.messages(sid)[0]["images"]
+
+
+def test_attachment_outside_workspace_ignored(env, ws_dir, tmp_path):
+    client, store, llm = env
+    llm.script += [say("ok")]
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    with client.websocket_connect(f"/ws/{sid}") as a:
+        a.receive_json()
+        a.send_json({"type": "user", "text": "x", "files": [str(tmp_path / "tashqi.png")]})
+        collect_until(a)
+    assert "images" not in llm.requests[0][0][-1]
+
+
 def test_health_reports_code_build():
     from elnazariy.server.app import compute_build
 
@@ -404,5 +469,5 @@ def test_build_registry_has_all_builtin_tools(settings):
                 "math_solve", "lint", "security_scan", "deps_audit", "run_tests", "run_python", "data_query",
                 "data_profile", "data_export", "excel_read", "excel_write", "word_read", "word_write", "word_edit",
                 "uz_convert", "word_convert", "excel_convert", "todo", "delegate", "remember", "load_skill",
-                "index_folder", "search_docs"}
+                "index_folder", "search_docs", "view_image"}
     assert expected <= names
