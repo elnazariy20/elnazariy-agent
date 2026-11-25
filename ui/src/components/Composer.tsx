@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { type SlashItem, slashItems } from "../slash";
 import type { MicState } from "../voice";
+import { Icon, fileIcon } from "./Icon";
 
 export interface Attachment {
   name: string;
@@ -25,13 +26,12 @@ interface Props {
   inject: { text: string; n: number } | null; // mikrofondan kelgan matn
 }
 
-const IMAGE = /\.(png|jpe?g|webp|gif|bmp)$/i;
 
 function MicButton({ mic, onMic, disabled }: { mic: MicState; onMic: () => void; disabled?: boolean }) {
   const title = !mic.available ? (mic.problem || "Ovoz moduli oʻrnatilmagan")
     : mic.state === "listening" ? "Toʻxtatish va matnga aylantirish (Esc — bekor qilish)"
     : mic.state === "idle" ? "Ovoz bilan yozish: bosing, gapiring, yana bosing" : "Kuting…";
-  const label = mic.state === "loading" || mic.state === "transcribing" ? "⏳" : "🎤";
+  const label = mic.state === "loading" || mic.state === "transcribing" ? <Icon name="loader" size={18} spin /> : <Icon name="mic" size={18} />;
   return (
     <button className={`ghost mic ${mic.state}`} title={title} onClick={onMic}
       disabled={disabled || !mic.available || mic.state === "loading" || mic.state === "transcribing"}
@@ -89,7 +89,7 @@ export function Composer(p: Props) {
       {p.busy && <div id="status"><span className="dot" /> Elnazariy ishlayapti…</div>}
       {p.mic.state !== "idle" && (
         <div id="status" className="voice">
-          {p.mic.state === "loading" && <>⏳ Mikrofon tayyorlanmoqda (model videokartaga yuklanmoqda)…</>}
+          {p.mic.state === "loading" && <><Icon name="loader" spin /> Mikrofon tayyorlanmoqda (model videokartaga yuklanmoqda)…</>}
           {listening && (
             <>
               <span className="rec" /> Gapiring… {p.mic.seconds.toFixed(0)} s
@@ -98,18 +98,18 @@ export function Composer(p: Props) {
               <button className="ghost" onClick={p.onMicCancel}>Bekor qilish</button>
             </>
           )}
-          {p.mic.state === "transcribing" && <>⏳ Matnga aylantirilmoqda…</>}
+          {p.mic.state === "transcribing" && <><Icon name="loader" spin /> Matnga aylantirilmoqda…</>}
         </div>
       )}
       {(p.attachments.length > 0 || p.uploading > 0) && (
         <div className="attachments">
           {p.attachments.map((a) => (
             <span key={a.path} className="chip" title={a.path}>
-              {IMAGE.test(a.name) ? "🖼" : "📎"} {a.name}
-              <button className="ghost" onClick={() => p.onRemoveAttachment(a.path)} aria-label="olib tashlash">✕</button>
+              <Icon name={fileIcon(a.name)} size={13} /> {a.name}
+              <button className="ghost" onClick={() => p.onRemoveAttachment(a.path)} aria-label="olib tashlash"><Icon name="x" size={12} /></button>
             </span>
           ))}
-          {p.uploading > 0 && <span className="chip muted">⏳ yuklanmoqda…</span>}
+          {p.uploading > 0 && <span className="chip muted"><Icon name="loader" size={13} spin /> yuklanmoqda…</span>}
         </div>
       )}
       <div className="row">
@@ -128,14 +128,14 @@ export function Composer(p: Props) {
           </div>
         )}
         <button className="ghost attach" title="Fayl yoki rasm biriktirish (yoki oynaga sudrab tashlang)"
-          onClick={() => fileRef.current?.click()} disabled={p.disabled}>📎</button>
+          onClick={() => fileRef.current?.click()} disabled={p.disabled}><Icon name="paperclip" size={18} /></button>
         <input ref={fileRef} type="file" multiple hidden
           onChange={(e) => { p.onPickFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
         <textarea
           ref={ref}
           rows={1}
           value={text}
-          placeholder="Xabar yozing… (/ — buyruq va skilllar, 🎤 — ovoz bilan, Enter — yuborish, Shift+Enter — yangi qator)"
+          placeholder="Xabar yozing… (/ — buyruq va skilllar, mikrofon — ovoz bilan, Enter — yuborish, Shift+Enter — yangi qator)"
           onChange={(e) => { setText(e.target.value); setMenuClosed(false); }}
           onPaste={(e) => {
             const files = Array.from(e.clipboardData.files);
@@ -157,9 +157,9 @@ export function Composer(p: Props) {
         />
         <MicButton mic={p.mic} onMic={p.onMic} disabled={p.busy || p.disabled} />
         {p.busy ? (
-          <button className="danger" onClick={p.onStop}>Toʻxtatish</button>
+          <button className="danger" onClick={p.onStop}><Icon name="stop" size={14} /> Toʻxtatish</button>
         ) : (
-          <button className="primary" onClick={submit} disabled={!canSend}>Yuborish</button>
+          <button className="primary" onClick={submit} disabled={!canSend}><Icon name="send" size={15} /> Yuborish</button>
         )}
       </div>
     </footer>

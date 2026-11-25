@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, desktop } from "../api";
 import type { SkillInfo, ToolInfo } from "../types";
+import { Icon } from "./Icon";
 
 type Tab = "model" | "tools" | "skills" | "mcp";
 const RISK: Record<string, string> = { read: "oʻqish", write: "yozish", exec: "bajarish" };
@@ -24,7 +25,7 @@ function ModelTab({ model, canChangeModel, onChooseModel }: Pick<Props, "model" 
         <div className="model-row" key={m.name}>
           <span>{m.name} · {m.size_gb} GB</span>
           <button disabled={m.name === model || !canChangeModel} onClick={() => onChooseModel(m.name)}>
-            {m.name === model ? "✓ Tanlangan" : "Tanlash"}
+            {m.name === model ? <><Icon name="check" /> Tanlangan</> : "Tanlash"}
           </button>
         </div>
       ))}
@@ -59,7 +60,7 @@ function SkillsTab({ home }: { home: string }) {
   return (
     <>
       <p className="muted">Oʻz skillingiz: {dir}\&lt;nom&gt;\SKILL.md (frontmatter: name, description).</p>
-      {desktop() && <button onClick={() => desktop()!.open_path(dir)}>📂 Skilllar papkasini ochish</button>}
+      {desktop() && <button onClick={() => desktop()!.open_path(dir)}><Icon name="folderOpen" /> Skilllar papkasini ochish</button>}
       <table><tbody>
         {skills.map((s) => (
           <tr key={s.name}><td><b>{s.name}</b></td><td className="muted">{s.description}</td></tr>
@@ -80,16 +81,16 @@ function McpTab() {
   const save = async () => {
     try {
       await api("/api/mcp", { method: "PUT", body: { text } });
-      setMsg("✓ Saqlandi (server qayta ishga tushganda kuchga kiradi)");
+      setMsg("Saqlandi (server qayta ishga tushganda kuchga kiradi)");
     } catch (e) {
-      setMsg(`✗ ${(e as Error).message}`);
+      setMsg(`Xato: ${(e as Error).message}`);
     }
   };
   return (
     <>
       <p className="muted">MCP serverlari (Claude bilan bir xil format).</p>
       {Object.entries(status).map(([n, s]) => (
-        <div key={n}>{s === "ulangan" ? "🟢" : "🔴"} {n}: {s}</div>
+        <div key={n} className="mcp-st"><span className={`sdot ${s === "ulangan" ? "on" : "off"}`} /> {n}: {s}</div>
       ))}
       <textarea id="mcp-text" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
       <div className="row-end"><span className="muted">{msg}</span><button className="primary" onClick={save}>Saqlash</button></div>
@@ -103,7 +104,7 @@ export function Settings(p: Props) {
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && p.onClose()}>
       <div className="sheet">
-        <header><h2>Sozlamalar</h2><button className="ghost" onClick={p.onClose}>✕</button></header>
+        <header><h2>Sozlamalar</h2><button className="ghost" onClick={p.onClose} aria-label="yopish"><Icon name="x" size={18} /></button></header>
         <nav className="tabs">
           {tabs.map(([k, label]) => (
             <button key={k} className={tab === k ? "active" : ""} onClick={() => setTab(k)}>{label}</button>

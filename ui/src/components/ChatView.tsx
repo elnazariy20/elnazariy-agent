@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef } from "react";
 import type { Item } from "../chat";
 import { toSafeHtml } from "../markdown";
 import type { TodoItem } from "../types";
+import { Icon, type IconName, fileIcon } from "./Icon";
 
 const Markdown = memo(function Markdown({ text }: { text: string }) {
   // toSafeHtml: xom HTML ekranlangan, havola/rasm o'chirilgan — XSS dan himoyalangan
@@ -22,7 +23,7 @@ function ToolCard({ item, onOpenFile }: { item: Extract<Item, { kind: "tool" }>;
     <div className="msg toolwrap">
       <details className="tool" open={item.status === "fail"}>
         <summary>
-          <span className={`st ${item.status}`} />
+          <span className={`st ${item.status}`}>{item.status === "run" ? <Icon name="loader" size={14} spin /> : item.status === "ok" ? <Icon name="circleCheck" size={14} /> : <Icon name="alert" size={14} />}</span>
           <span className="name">{item.name}</span>
           <span className="args">{argsSummary(item.args)}</span>
         </summary>
@@ -31,7 +32,7 @@ function ToolCard({ item, onOpenFile }: { item: Extract<Item, { kind: "tool" }>;
       {!!item.files?.length && (
         <div className="files">
           {item.files.map((f) => (
-            <button key={f} onClick={() => onOpenFile(f)}>📄 {f}</button>
+            <button key={f} onClick={() => onOpenFile(f)}><Icon name="file" size={13} /> {f}</button>
           ))}
         </div>
       )}
@@ -47,11 +48,11 @@ function Approval({ item, onDecide }: { item: Extract<Item, { kind: "approval" }
       <div className="row-start">
         {item.decided === null ? (
           <>
-            <button className="primary" onClick={() => onDecide(item.id, true)}>✓ Ruxsat</button>
-            <button className="danger" onClick={() => onDecide(item.id, false)}>✕ Rad etish</button>
+            <button className="primary" onClick={() => onDecide(item.id, true)}><Icon name="check" /> Ruxsat</button>
+            <button className="danger" onClick={() => onDecide(item.id, false)}><Icon name="x" /> Rad etish</button>
           </>
         ) : (
-          <span className="muted">{item.decided ? "✓ Ruxsat berildi" : "✕ Rad etildi"}</span>
+          <span className="muted">{item.decided ? <><Icon name="check" /> Ruxsat berildi</> : <><Icon name="x" /> Rad etildi</>}</span>
         )}
       </div>
     </div>
@@ -60,12 +61,12 @@ function Approval({ item, onDecide }: { item: Extract<Item, { kind: "approval" }
 
 export function TodoPanel({ todo }: { todo: TodoItem[] }) {
   if (!todo.length || todo.every((t) => t.status === "bajarildi")) return null;
-  const mark = { kutilmoqda: "☐", bajarilmoqda: "◐", bajarildi: "☑" };
+  const mark: Record<string, IconName> = { kutilmoqda: "circle", bajarilmoqda: "circleHalf", bajarildi: "circleCheck" };
   return (
     <div id="todo-panel">
       <b>Reja</b>
       {todo.map((t, i) => (
-        <div key={i} className={`i ${t.status}`}>{mark[t.status]} {t.text}</div>
+        <div key={i} className={`i ${t.status}`}><Icon name={mark[t.status]} size={14} /> {t.text}</div>
       ))}
     </div>
   );
@@ -86,7 +87,7 @@ interface Props {
 }
 
 function SpeakButton({ k, text, sp }: { k: string; text: string; sp: Speaker }) {
-  const state = sp.loading === k ? "⏳" : sp.playing === k ? "⏹" : "🔊";
+  const state = sp.loading === k ? <Icon name="loader" size={15} spin /> : sp.playing === k ? <Icon name="stop" size={15} /> : <Icon name="volume" size={15} />;
   return (
     <button className="ghost speak" title={sp.playing === k ? "Toʻxtatish" : "Ovozda oʻqib berish"}
       onClick={() => sp.speak(k, text)}>{state}</button>
@@ -123,7 +124,7 @@ export function ChatView({ items, onDecide, onOpenFile, speaker }: Props) {
                       <div className="bubble-files">
                         {it.files.map((f) => (
                           <button key={f} className="chip" onClick={() => onOpenFile(f)}>
-                            {/\.(png|jpe?g|webp|gif|bmp)$/i.test(f) ? "🖼" : "📎"} {f.split("/").pop()}
+                            <Icon name={fileIcon(f)} size={13} /> {f.split("/").pop()}
                           </button>
                         ))}
                       </div>
@@ -143,7 +144,7 @@ export function ChatView({ items, onDecide, onOpenFile, speaker }: Props) {
             case "approval":
               return <Approval key={it.key} item={it} onDecide={onDecide} />;
             case "error":
-              return <div key={it.key} className="msg error">✗ {it.text}</div>;
+              return <div key={it.key} className="msg error"><Icon name="alert" /> {it.text}</div>;
           }
         })}
       </div>

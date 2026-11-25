@@ -8,6 +8,7 @@ import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import type { GlobalEvent, ServerEvent, Session, SkillInfo } from "./types";
 import { useMic, useSpeaker } from "./voice";
+import { Icon } from "./components/Icon";
 
 const byRecent = (a: Session, b: Session) => b.updated_at - a.updated_at;
 
@@ -251,21 +252,21 @@ export function App() {
         onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
         onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles(Array.from(e.dataTransfer.files)); }}
       >
-        {dragging && <div className="drop-hint">📎 Faylni shu yerga tashlang — rasm boʻlsa Elnazariy uni koʻradi</div>}
+        {dragging && <div className="drop-hint"><Icon name="upload" size={34} /><br />Faylni shu yerga tashlang — rasm boʻlsa Elnazariy uni koʻradi</div>}
         <header id="topbar">
           <button className="ghost path" onClick={changeWorkspace} title={current ? `${current.workspace}\n(bosing — papkani almashtirish)` : ""}>
-            {current ? `📁 ${current.workspace}` : "—"}
+            {current ? <><Icon name="folder" size={14} /> {current.workspace}</> : "—"}
           </button>
           <span className="spacer" />
-          <span className="pill">{chat.model || "model"}</span>
+          <span className="pill"><Icon name="cpu" size={13} /> {chat.model || "model"}</span>
           <label className="switch" title={mic.ttsAvailable ? "Ovozli suhbat: gapirganingiz oʻzi yuboriladi, javob ovozda oʻqiladi" : "Ovozli javob moduli oʻrnatilmagan"}>
             <input type="checkbox" checked={voiceMode} onChange={(e) => setVoiceMode(e.target.checked)} />
-            <span>🗣 Ovozli</span>
+            <span><Icon name="voice" size={14} /> Ovozli</span>
           </label>
           <label className="switch" title="Ruxsat soʻramasdan bajarish (shu suhbatda)">
             <input type="checkbox" checked={chat.auto} disabled={!current}
               onChange={(e) => send({ type: "command", name: "avto", arg: e.target.checked })} />
-            <span>Avto</span>
+            <span><Icon name="zap" size={14} /> Avto</span>
           </label>
         </header>
 
@@ -279,13 +280,13 @@ export function App() {
         ) : (
           <section id="chat">
             <div id="welcome">
-              <div className="hero">◆</div>
+              <div className="hero"><Icon name="logo" size={56} /></div>
               <h1>Salom! Men Elnazariy.</h1>
               <p>Internetsiz ishlaydigan shaxsiy yordamchingiz: fayllar, Word va Excel, katta jadvallar,
                 matematika, bag va xavfsizlik tekshiruvi.</p>
               <div className="hero-actions">
-                <button className="primary" onClick={openFolder}>📁 Papka ochib boshlash</button>
-                <button onClick={() => newSession()}>＋ Yangi suhbat</button>
+                <button className="primary" onClick={openFolder}><Icon name="folderOpen" /> Papka ochib boshlash</button>
+                <button onClick={() => newSession()}><Icon name="plus" /> Yangi suhbat</button>
               </div>
             </div>
           </section>
