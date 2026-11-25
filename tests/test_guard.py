@@ -161,3 +161,197 @@ async def test_registry_python_blocked(settings, ws):
     ctx = _ctx(settings, ws, [], True)
     res = await r.call("run_python", {"code": f"import shutil\nshutil.rmtree(r'{ws}')"}, ctx)
     assert not res.ok and "Bloklandi" in res.output and calls == []
+
+
+# ================= Fix round 1: aylanib o'tishlar va fail-closed =================
+
+@pytest.fixture
+def fake_home(tmp_path, monkeypatch):
+    """Path.home() va ish stolini sinov papkasiga yo'naltiradi (haqiqiy papkalarga tegmaslik)."""
+    home = tmp_path / "home"
+    (home / "Desktop").mkdir(parents=True)
+    (home / ".ssh").mkdir()
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("ELNAZARIY_DESKTOP", str(home / "Desktop"))
+    return home
+
+
+# C1: prefikslar cmdlet'ni yashirmaydi
+@pytest.mark.parametrize("cmd", [
+    "$null = Remove-Item C:\\ -Recurse -Force", "$r = rm -r -fo $HOME", ". Remove-Item C:\\Windows -Recurse",
+    "return Remove-Item C:\\ -Recurse", ". rm C:\\", "[void](Remove-Item C:\\ -Recurse)", "$a=rm C:\\",
+    "throw (Remove-Item C:\\)", "& Remove-Item C:\\ -Recurse", "& 'Remove-Item' C:\\Windows",
+])
+def test_prefix_does_not_hide_cmdlet(cmd, ws):
+    assert check_powershell(cmd, ws, ws).level == "block"
+
+
+@pytest.mark.parametrize("cmd", ["& $cmd", "& (Get-Command x)", ". $script", "Invoke-Command { Get-Date }",
+    "[scriptblock]::Create($s).Invoke()", "iex 'Get-Date'"])
+def test_dynamic_invocation_asks(cmd, ws):
+    assert check_powershell(cmd, ws, ws).level == "ask"
+
+
+# I1: cd kuzatiladi
+@pytest.mark.parametrize("cmd", ["cd {home}; Remove-Item Desktop -Recurse", "Set-Location $HOME; Remove-Item .ssh -Recurse",
+    "sl {home}\\Desktop; Remove-Item . -Recurse", "pushd {home}; rm -r Desktop", "chdir C:\\; Remove-Item Windows -Recurse"])
+def test_cd_is_tracked(cmd, ws, fake_home):
+    assert check_powershell(cmd.format(home=fake_home), ws, ws).level == "block"
+
+
+def test_cd_unresolvable_then_relative_delete_asks(ws):
+    v = check_powershell("cd $somewhere; Remove-Item eski -Recurse", ws, ws)
+    assert v.level == "ask" and not any(str(ws) in r for r in v.reasons)
+
+
+def test_python_chdir_tracked(ws):
+    assert check_python("import os, shutil\nos.chdir('C:/')\nshutil.rmtree('Windows')", ws, ws).level == "block"
+
+
+# I2: cmd.exe %VAR%
+@pytest.mark.parametrize("cmd", ['cmd /c "rd /s /q %USERPROFILE%"', "cmd /c rd /s /q %HOMEDRIVE%%HOMEPATH%",
+    "cmd /c rd /s /q %SystemRoot%", 'cmd /c "cd /d %USERPROFILE% & rd /s /q Desktop"', "cmd /c del /s /q /f %windir%\\",
+    'cmd /c "echo x & format c: /q"'])
+def test_cmd_vars_blocked(cmd, ws, fake_home):
+    assert check_powershell(cmd, ws, ws).level == "block"
+
+
+def test_cmd_unknown_var_asks(ws):
+    assert check_powershell("cmd /c rd /s /q %FOO%", ws, ws).level == "ask"
+
+
+@pytest.mark.parametrize("code", ["import os\nos.system('rd /s /q %USERPROFILE%')",
+    "import os\nos.popen('rmdir /s /q \"%USERPROFILE%\"')",
+    "import subprocess\nsubprocess.run('rd /s /q %USERPROFILE%', shell=True)"])
+def test_python_cmd_vars_blocked(code, ws, fake_home):
+    assert check_python(code, ws, ws).level == "block"
+
+
+# I3 + Python denylist
+@pytest.mark.parametrize("code", [
+    "import shutil\nf = shutil.rmtree\nf('C:/')", "import shutil\nlist(map(shutil.rmtree, ['C:/']))",
+    "import functools, os\nfunctools.partial(os.remove, 'a')()", "from pathlib import Path\nlist(map(Path.unlink, fs))",
+    "import os\nos.execv('x', [])", "import os\nos.spawnl(0, 'x')", "import os\nos.startfile('a.exe')",
+    "import os\nos.kill(1, 9)", "import asyncio\nasyncio.create_subprocess_shell('dir')", "import pty",
+    "import multiprocessing", "import ctypes", "import winreg\nwinreg.SetValueEx(k, 'a', 0, 1, 'b')",
+    "import shutil\ngetattr(shutil, 'rmtree')('C:/')", "setattr(x, 'a', 1)", "vars()", "globals()", "locals()",
+    "__builtins__", "x.__dict__", "import builtins\nbuiltins.exec('1')", "import importlib", "compile('1', 'a', 'exec')",
+    "open('C:/Windows/x.txt', 'w')", "open('../tashqarida.txt', 'a')", "open(name, 'w')",
+    "import os\nos.chmod('a', 0)", "import shutil\nshutil.move('a', 'b')", "import sys\nsys.modules['os']",
+    "import os\nos.rename('a', 'b')", "from os import *",
+])
+def test_python_denylist_asks(code, ws):
+    assert check_python(code, ws, ws).level in ("ask", "block")
+
+
+@pytest.mark.parametrize("code", [
+    "import os\nprint(os.path.join('a', 'b'), os.getcwd(), os.listdir('.'))", "import os\nos.makedirs('out', exist_ok=True)",
+    "import os\nfor r, d, f in os.walk('.'): pass", "import os\nprint(os.environ.get('X'))",
+    "import shutil\nshutil.copy('a', 'b')\nprint(shutil.which('git'))", "import sys\nprint(sys.argv)\nsys.exit(0)",
+    "with open('natija.txt', 'w') as f: f.write('1')", "open('a.txt').read()", "import pandas as pd\npd.DataFrame()",
+    "import sys\nsys.stdout.reconfigure(encoding='utf-8')", "import subprocess\nsubprocess.run(['git', 'status'])",
+])
+def test_python_ordinary_ok(code, ws):
+    assert check_python(code, ws, ws).level == "ok"
+
+
+# 5: $(...) / @(...) ichki ifodalar
+@pytest.mark.parametrize("cmd", ['Write-Output "$(Remove-Item C:\\ -Recurse)"', "Write-Output $(Remove-Item C:\\Windows -Recurse)",
+    "$a = @(Remove-Item C:\\ -Recurse)", 'Write-Host "x $(rm -r -fo $HOME) y"'])
+def test_subexpressions_checked(cmd, ws):
+    assert check_powershell(cmd, ws, ws).level == "block"
+
+
+def test_unbalanced_subexpression_asks(ws):
+    assert check_powershell('Write-Output "$(Get-Date"', ws, ws).level == "ask"
+
+
+# 6: ichki qobiqlar
+@pytest.mark.parametrize("cmd", ["powershell Remove-Item C:\\Windows -Recurse", "pwsh -NoProfile Remove-Item C:\\ -Recurse",
+    "powershell -ExecutionPolicy Bypass -Command Remove-Item $HOME -Recurse", 'cmd /c "rd /s /q C:\\"',
+    "python -c \"import shutil; shutil.rmtree('C:/')\""])
+def test_nested_shells_blocked(cmd, ws):
+    assert check_powershell(cmd, ws, ws).level == "block"
+
+
+@pytest.mark.parametrize("cmd", ["powershell -File x.ps1", "Start-Process notepad -ArgumentList a.txt",
+    "Start-Process cmd -Verb RunAs", "python -c \"import os; os.remove(f)\"", "python -m pip install x", "cmd"])
+def test_nested_shells_ask(cmd, ws):
+    assert check_powershell(cmd, ws, ws).level == "ask"
+
+
+# fail-closed allowlist
+@pytest.mark.parametrize("cmd", ["Get-Process | Select Name", "python main.py", "git status", "pytest -q",
+    "Get-ChildItem -Recurse *.py", "git log --oneline -5", "git diff HEAD~1", "pip list", "ruff check .",
+    "Get-ChildItem | Where-Object { $_.Length -gt 1kb } | Sort-Object Length", "Get-Content a.txt | Measure-Object -Line",
+    "New-Item -ItemType Directory out", "$null = New-Item -ItemType Directory out", "mkdir natija",
+    "Set-Content -Path a.txt -Value 'salom'", "'salom' | Out-File natija.txt", "Copy-Item a.txt b.txt",
+    "Get-ChildItem | ForEach-Object { $_.Name }", "Test-Path a.txt", "Join-Path $PWD a", "dir", "ls", "pwd",
+    "python -m pytest -q", "Get-Process > jarayonlar.txt", "git status 2>&1", "if (Test-Path a) { Get-Item a }",
+    "foreach ($f in Get-ChildItem) { Write-Output $f.Name }", "$x = 5", "$s = 'salom'; Write-Output $s.ToUpper()",
+    "ConvertTo-Json @{a=1}", "Compare-Object a b", "git rev-parse HEAD", "python -c \"print(1+1)\"",
+    "Copy-Item a.txt {desk}\\a.txt", "Set-Content out.txt (Get-Date)", "& python main.py",
+])
+def test_allowlisted_ok(cmd, ws, fake_home):
+    assert check_powershell(cmd.replace("{desk}", str(fake_home / "Desktop")), ws, ws).level == "ok"
+
+
+@pytest.mark.parametrize("cmd", ["notepad", "git push", "git commit -m x", "npm run build", "Set-Variable a 1",
+    "./run.ps1", "Get-ChildItem | ForEach-Object Delete", "Copy-Item a.txt D:\\boshqa\\a.txt",
+    "Set-Content -Path ..\\tashqarida.txt -Value 1", "Get-Process > ..\\tashqarida.txt", "Move-Item a.txt b.txt",
+    "Rename-Item a.txt b.txt", "icacls a.txt /grant Everyone:F", "takeown /f a.txt", "Clear-Content a.txt",
+    "robocopy src dst /MIR", "Set-Acl a.txt $acl", "$x.Delete()", "[IO.File]::WriteAllText('C:\\a', 'b')",
+    "Start-BitsTransfer x", "curl.exe https://x.uz",
+])
+def test_unlisted_or_risky_asks(cmd, ws):
+    assert check_powershell(cmd, ws, ws).level == "ask"
+
+
+@pytest.mark.parametrize("cmd", ["Copy-Item a.dll C:\\Windows\\System32\\a.dll", "Set-Content C:\\Windows\\x.txt 1",
+    "Get-Process > C:\\Windows\\x.txt", "Move-Item {ws} D:\\x", "Rename-Item $HOME eski", "icacls C:\\Windows /grant Everyone:F",
+    "takeown /f C:\\Windows /r", "Clear-Content C:\\Users\\*", "robocopy C:\\bosh $HOME /MIR", "robocopy x C:\\ /PURGE",
+    "Set-Acl $HOME $acl", "New-Item C:\\Windows\\x.txt"])
+def test_mutating_protected_blocked(cmd, ws):
+    assert check_powershell(cmd.format(ws=ws), ws, ws).level == "block"
+
+
+# minor: \\?\ prefiks, $HomeBackup, NUL, ~ Python'da
+def test_device_prefix_stripped(ws):
+    assert check_powershell("Remove-Item -LiteralPath '\\\\?\\C:\\Windows' -Recurse", ws, ws).level == "block"
+
+
+def test_home_var_word_boundary(ws):
+    assert check_powershell("Remove-Item $HomeBackup -Recurse", ws, ws).level == "ask"
+
+
+def test_nul_in_input_not_confused(ws):
+    v = check_powershell("Remove-Item 'eski\x00'", ws, ws)
+    assert v.level == "ask" and not any("$" in r for r in v.reasons)
+
+
+def test_python_tilde_is_literal(ws):
+    assert check_python("import shutil\nshutil.rmtree('~')", ws, ws).level == "ask"
+    assert check_python("import shutil, os\nshutil.rmtree(os.path.expanduser('~'))", ws, ws).level == "block"
+
+
+# M7 / M8: tahlilchi xatosi → so'raladi
+async def test_registry_analyzer_error_asks(settings, ws, monkeypatch):
+    from elnazariy import safety
+
+    def boom(*a, **k):
+        raise RuntimeError("buzildi")
+
+    monkeypatch.setattr(safety, "check_powershell", boom)
+    calls, asked = [], []
+    ctx = _ctx(replace(settings, auto_approve=True), ws, asked, False)
+    res = await _registry(calls).call("run_command", {"command": "git status"}, ctx)
+    assert not res.ok and calls == []
+    assert len(asked) == 1 and asked[0][1].startswith(DANGER_PREFIX)
+
+
+async def test_registry_null_assign_blocked_in_auto(settings, ws):
+    calls, asked = [], []
+    ctx = _ctx(replace(settings, auto_approve=True), ws, asked, True)
+    res = await _registry(calls).call("run_command", {"command": "$null = Remove-Item C:\\ -Recurse -Force"}, ctx)
+    assert not res.ok and res.output.startswith("Bloklandi:") and calls == []

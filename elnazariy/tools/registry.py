@@ -186,18 +186,23 @@ def _summary(name: str, args: dict) -> str:
 _GUARDED = {"run_command": "command", "run_python": "code"}
 
 
-def _guard(name: str, kwargs: dict, ctx: ToolContext):
-    """run_command/run_python uchun xavfsizlik verdikti (boshqa asboblar uchun None)."""
+_FALLBACK_DANGER_PREFIX = "⚠ XAVFLI AMAL: "  # elnazariy.safety yuklanmasa ham ogohlantirish chiqadi
+
+
+def _guard(name: str, kwargs: dict, ctx: ToolContext) -> tuple[str, list[str], str] | None:
+    """run_command/run_python uchun (daraja, sabablar, ogohlantirish prefiksi); boshqa asboblar uchun None.
+    Fail-closed: import yoki tahlil xatosi → "ask", hech qachon jim o'tkazib yuborilmaydi."""
     key = _GUARDED.get(name)
     if key is None or not isinstance(kwargs.get(key), str):
         return None
-    from elnazariy.safety import Verdict, check_powershell, check_python
-
-    check = check_powershell if name == "run_command" else check_python
     try:
-        return check(kwargs[key], Path(ctx.workspace), Path(ctx.workspace))
+        from elnazariy import safety
+
+        check = safety.check_powershell if name == "run_command" else safety.check_python
+        verdict = check(kwargs[key], Path(ctx.workspace), Path(ctx.workspace))
+        return verdict.level, list(verdict.reasons), safety.DANGER_PREFIX
     except Exception as e:  # noqa: BLE001 — tahlilchi xatosi amalni jim o'tkazib yubormasligi kerak
-        return Verdict("ask", [f"buyruqni tahlil qilib boʻlmadi ({type(e).__name__})"])
+        return "ask", [f"buyruqni tahlil qilib boʻlmadi ({type(e).__name__})"], _FALLBACK_DANGER_PREFIX
 
 
 class Registry:
@@ -245,18 +250,16 @@ class Registry:
             return ToolResult(False, f"Xato: {e}")
 
         rejected = ToolResult(False, "Foydalanuvchi tomonidan rad etildi. Boshqa yoʻl taklif qil yoki soʻra.")
-        verdict = _guard(name, kwargs, ctx)
-        if verdict is not None and verdict.level == "block":
+        level, reasons, prefix = _guard(name, kwargs, ctx) or ("ok", [], "")
+        if level == "block":
             return ToolResult(
                 False,
-                "Bloklandi: " + "; ".join(verdict.reasons)
+                "Bloklandi: " + "; ".join(reasons)
                 + ". Bu amal xavfsizlik qoidasi bilan taqiqlangan — boshqa yoʻl taklif qil.",
             )
-        if verdict is not None and verdict.level == "ask":
+        if level == "ask":
             # Avto rejimda ham so'raladi: xavfli amal hech qachon jim bajarilmaydi
-            from elnazariy.safety import DANGER_PREFIX
-
-            summary = DANGER_PREFIX + "; ".join(verdict.reasons) + "\n" + _summary(name, kwargs)
+            summary = prefix + "; ".join(reasons) + "\n" + _summary(name, kwargs)
             if not await ctx.approve(name, summary):
                 return rejected
         elif (
