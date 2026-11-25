@@ -9,7 +9,8 @@ from pathlib import Path
 from elnazariy.tools.paths import SECRET_NAMES, rel, resolve_path
 from elnazariy.tools.registry import ToolResult, tool
 
-IGNORED_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".superpowers"}
+IGNORED_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".superpowers",
+                ".elnazariy_cache"}
 MAX_RESULTS = 200
 BINARY_HINTS = {
     ".docx": "word_write", ".doc": "word_write",
@@ -18,6 +19,10 @@ BINARY_HINTS = {
 }
 LINE_CUT = 500  # bitta qator modelga 500 belgidan oshmasin
 TABLE_EXT = {".csv", ".tsv"}
+READ_REDIRECT = {
+    ".pdf": "pdf_read", ".docx": "word_read", ".xlsx": "excel_read yoki data_profile",
+    **{e: "view_image" for e in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")},
+}
 TABLE_SAMPLE = 20
 
 
@@ -82,6 +87,9 @@ def read_file(ctx, path: str, offset: int = 1, limit: int = 400) -> ToolResult:
         return ToolResult(False, f"Bu papka: {path}. Ichini koʻrish uchun list_dir ishlat.")
     if not p.exists():
         return ToolResult(False, f"Fayl topilmadi: {path}")
+    redirect = READ_REDIRECT.get(p.suffix.lower())
+    if redirect:
+        return ToolResult(False, f"{p.name} uchun read_file emas, {redirect} ishlat.")
     if _is_binary(p):
         return ToolResult(False, f"{path} — binar fayl ({_size(p.stat().st_size)}), matn sifatida oʻqib boʻlmaydi.")
     offset = max(1, offset)

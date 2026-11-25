@@ -16,7 +16,7 @@ from elnazariy.tools.registry import ToolResult, tool
 
 TEXT_EXT = {".py", ".md", ".txt", ".rst", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".js", ".ts",
             ".tsx", ".jsx", ".html", ".css", ".sql", ".csv", ".ps1", ".bat", ".java", ".c", ".cpp", ".h", ".cs",
-            ".go", ".rs", ".php", ".rb", ".kt", ".swift", ".docx", ".xlsx"}
+            ".go", ".rs", ".php", ".rb", ".kt", ".swift", ".docx", ".xlsx", ".pdf"}
 MAX_FILE = 5_000_000
 CHUNK = 800
 BATCH = 32
@@ -46,6 +46,11 @@ def chunk_text(text: str, size: int = CHUNK) -> list[tuple[int, str]]:
 
 def extract_text(path: Path) -> str:
     ext = path.suffix.lower()
+    if ext == ".pdf":
+        from elnazariy.tools.pdf import extract_pdf_text
+
+        _, pages = extract_pdf_text(path)
+        return "\n".join(f"[{n}-sahifa] {t}" for n, t in pages if t)
     if ext == ".docx":
         from elnazariy.tools.office import _read_docx
 
@@ -95,7 +100,7 @@ async def build_index(ctx, root: Path) -> tuple[int, int, int]:
             continue
         try:
             st = f.stat()
-            if st.st_size > MAX_FILE or (f.suffix.lower() not in (".docx", ".xlsx") and _is_binary(f)):
+            if st.st_size > MAX_FILE or (f.suffix.lower() not in (".docx", ".xlsx", ".pdf") and _is_binary(f)):
                 continue
         except OSError:
             continue

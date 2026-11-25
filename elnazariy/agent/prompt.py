@@ -26,6 +26,7 @@ TOOL_GUIDE = """\
 - Jadvallar (CSV/Excel, millionlab qator): data_profile → data_query (SQL) → natijani faylga: data_export
   (SQL natijasini HECH QACHON qoʻlda excel_write ga koʻchirma — data_export oʻzi aniq yozadi)
 - Excel: excel_read; excel_write faqat qoʻlda tuzilgan kichik jadval uchun; Word: word_read, word_write, word_edit
+- PDF: pdf_read (matn); skaner qilingan PDF: pdf_page_image → view_image
 - Rasm (skrinshot, chizma, jadval rasmi): view_image; foydalanuvchi biriktirgan rasm xabarning oʻzida koʻrinadi
 - Kirill↔lotin: uz_convert, word_convert, excel_convert
 - Kod sifati: lint (bag), security_scan (zaiflik), deps_audit, run_tests
