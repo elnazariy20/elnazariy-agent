@@ -132,6 +132,8 @@ details.tool pre { margin: 0; padding: 10px 12px; border-top: 1px solid var(--bo
 #ctxmenu button:hover { background: var(--panel2); }
 
 #root { height: 100%; }
+.sidebar-foot { display: flex; justify-content: space-between; gap: 6px; }
+.sidebar-foot button { flex: 1; }
 .row-start { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
 #sessions li.empty { cursor: default; font-size: 13px; }
 #sessions li.empty:hover { background: transparent; }

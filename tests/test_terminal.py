@@ -81,6 +81,22 @@ def test_user_echo_from_other_client_shown_but_own_skipped():
     assert "oʻzim yozdim" not in out and "ilovadan yozildi" in out
 
 
+def test_render_error_is_logged_and_does_not_kill_receiver(tmp_path, monkeypatch):
+    from elnazariy.client.terminal import safe_handle
+
+    r, con = make()
+
+    def boom(e):
+        raise RuntimeError("chizishda xato")
+
+    monkeypatch.setattr(r, "handle", boom)
+    log = tmp_path / "terminal.log"
+    safe_handle(r, {"type": "text", "text": "x"}, log)  # xato tashqariga chiqmaydi
+    assert "chizishda xato" in log.read_text(encoding="utf-8")
+    shown = text(con)  # export_text buferni tozalaydi — bir marta olinadi
+    assert "chizishda xato" in shown
+
+
 def test_help_is_uzbek_and_lists_commands():
     for cmd in ("/yordam", "/yangi", "/avto", "/model", "/skill", "/xotira", "/chiqish"):
         assert cmd in HELP

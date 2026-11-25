@@ -76,6 +76,7 @@ export function App() {
           setSessions((prev) => prev.filter((s) => s.id !== e.id));
           if (currentRef.current?.id === e.id) { disconnect(); setCurrent(null); currentRef.current = null; dispatch({ type: "reset" }); }
         } else if (e.type === "focus_session") select(e.id);
+        else if (e.type === "server_shutdown") { stop = true; desktop()?.quit(); }
       };
       ev.onclose = () => { if (!stop) setTimeout(open, 1000); };
     };
@@ -155,6 +156,12 @@ export function App() {
     if (ok) await api(`/api/sessions/${s.id}`, { method: "DELETE" }).catch(() => {});
   };
 
+  const shutdown = async () => {
+    const ok = await ask("Elnazariy'ni oʻchirish",
+      "Server toʻxtaydi, model xotiradan boʻshaydi va oyna yopiladi. Suhbatlar saqlanib qoladi. Qayta ochish: Start menyu → Elnazariy.", null);
+    if (ok) await api("/api/shutdown", { method: "POST" }).catch(() => {});
+  };
+
   const openFile = (rel: string) => {
     const d = desktop();
     if (d && currentRef.current) d.open_path(joinPath(currentRef.current.workspace, rel));
@@ -175,6 +182,7 @@ export function App() {
         onRename={rename}
         onDelete={remove}
         onSettings={() => setSettingsOpen(true)}
+        onShutdown={shutdown}
       />
       <main id="main">
         <header id="topbar">

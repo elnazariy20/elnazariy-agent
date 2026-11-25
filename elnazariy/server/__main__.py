@@ -16,7 +16,7 @@ from elnazariy.server.app import create_app
 from elnazariy.store import SessionStore
 
 
-def build(port: int | None = None):
+def build(port: int | None = None, on_shutdown=None):
     settings = load_settings()
     if port:
         settings.port = port
@@ -25,7 +25,7 @@ def build(port: int | None = None):
     store = SessionStore(settings.home / "elnazariy.db")
     mcp = McpManager(settings.home / "mcp.json", registry)
     app = create_app(settings, store, default_agent_factory(settings, registry), registry=registry, mcp=mcp,
-                     warmup=make_warmup(settings, registry))
+                     warmup=make_warmup(settings, registry), on_shutdown=on_shutdown)
     return settings, app
 
 
@@ -33,12 +33,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="elnazariy-server")
     parser.add_argument("--port", type=int, default=None)
     args = parser.parse_args(argv)
-    settings, app = build(args.port)
+    holder: dict = {}
+
+    def stop():
+        if "server" in holder:
+            holder["server"].should_exit = True
+
+    settings, app = build(args.port, on_shutdown=stop)
     try:
         asyncio.run(ensure_ollama(settings))
     except OllamaUnavailable as e:
         print(f"[elnazariy] Ogohlantirish: {e}", file=sys.stderr)
-    uvicorn.run(app, host="127.0.0.1", port=settings.port, log_level="warning")
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=settings.port, log_level="warning"))
+    holder["server"] = server
+    server.run()
     return 0
 
 

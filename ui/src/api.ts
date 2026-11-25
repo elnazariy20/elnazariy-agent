@@ -15,6 +15,7 @@ export const wsUrl = (path: string) => `ws://${location.host}${path}`;
 interface DesktopBridge {
   pick_folder(): Promise<string | null>;
   open_path(path: string): Promise<boolean>;
+  quit(): Promise<void>;
 }
 
 export function desktop(): DesktopBridge | null {

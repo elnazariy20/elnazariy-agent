@@ -326,6 +326,40 @@ def test_warmup_runs_in_background_on_startup(settings, tmp_path):
     assert called == [1]
 
 
+def test_health_reports_code_build():
+    from elnazariy.server.app import compute_build
+
+    b = compute_build()
+    assert isinstance(b, str) and len(b) == 12 and compute_build() == b
+
+
+def test_health_contains_build(env):
+    from elnazariy.server.app import compute_build
+
+    client, _, _ = env
+    assert client.get("/health").json()["build"] == compute_build()
+
+
+def test_shutdown_endpoint_notifies_and_calls_hook(settings, tmp_path):
+    from elnazariy.runtime import default_agent_factory
+
+    stopped = []
+    registry = Registry()
+    app = create_app(settings, SessionStore(tmp_path / "s.db"), default_agent_factory(settings, registry),
+                     registry=registry, on_shutdown=lambda: stopped.append(1))
+    client = LocalClient(app, base_url="http://127.0.0.1:8765")
+    with client.websocket_connect("/ws/events") as ev:
+        assert client.post("/api/shutdown").json() == {"ok": True}
+        assert ev.receive_json() == {"type": "server_shutdown"}
+    assert stopped == [1]
+
+
+def test_shutdown_from_foreign_site_blocked(env):
+    client, _, _ = env
+    r = client.post("/api/shutdown", headers={"origin": "http://yomon.uz"})
+    assert r.status_code == 403
+
+
 def test_focus_broadcast(env, ws_dir):
     client, _, _ = env
     sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "terminal"}).json()["id"]

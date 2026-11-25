@@ -33,6 +33,13 @@ class DesktopApi:
             return None
         return str(result[0] if isinstance(result, (list, tuple)) else result)
 
+    def quit(self) -> None:
+        """Server to'xtaganda ilova oynasini yopadi."""
+        import webview
+
+        for w in list(webview.windows):
+            w.destroy()
+
     def open_path(self, path: str) -> bool:
         p = Path(path)
         if not p.exists():

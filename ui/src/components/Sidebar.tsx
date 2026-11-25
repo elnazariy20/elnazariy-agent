@@ -13,6 +13,7 @@ interface Props {
   onRename: (s: Session) => void;
   onDelete: (s: Session) => void;
   onSettings: () => void;
+  onShutdown: () => void;
 }
 
 export function Sidebar(p: Props) {
@@ -48,7 +49,10 @@ export function Sidebar(p: Props) {
         ))}
         {shown.length === 0 && <li className="empty muted">Suhbat yoʻq</li>}
       </ul>
-      <button className="ghost" onClick={p.onSettings}>⚙ Sozlamalar</button>
+      <div className="sidebar-foot">
+        <button className="ghost" onClick={p.onSettings}>⚙ Sozlamalar</button>
+        <button className="ghost danger-text" onClick={p.onShutdown} title="Serverni toʻxtatib, xotirani boʻshatish">⏻ Oʻchirish</button>
+      </div>
       {menu && (
         <div id="ctxmenu" style={{ left: menu.x, top: menu.y }}>
           <button onClick={() => p.onRename(menu.s)}>✎ Qayta nomlash</button>

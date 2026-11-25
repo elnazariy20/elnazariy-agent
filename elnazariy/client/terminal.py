@@ -117,6 +117,24 @@ class Renderer:
                               f"model: {e.get('model')})", style="dim"))
 
 
+def safe_handle(renderer: Renderer, msg: dict, log: Path) -> None:
+    """Chizishdagi xato qabul qiluvchini o'ldirmasin (aks holda terminal javob kutib osilib qoladi)."""
+    import traceback
+
+    try:
+        renderer.handle(msg)
+    except Exception as e:  # noqa: BLE001
+        try:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(f"--- {msg.get('type')}\n{traceback.format_exc()}\n")
+        except OSError:
+            pass
+        renderer.live = None
+        renderer.buf = ""
+        renderer.c.print(Text(f"[chizishda xato: {e} — tafsilot: {log}]", style="red"))
+
+
 # ======================= interaktiv sikl =======================
 
 class _Input:
@@ -183,12 +201,17 @@ async def run_terminal(base: str, session_id: str, home: Path) -> None:
             if first.get("messages"):
                 console.print(Text(f"(davom etilmoqda: {len(first['messages'])} ta oldingi xabar)", style="dim"))
 
+            log = home / "terminal.log"
+
             async def receiver():
-                async for raw in ws:
-                    msg = json.loads(raw)
-                    renderer.handle(msg)
-                    if msg.get("type") in ("approval", "done", "error"):
-                        await control.put(msg)
+                try:
+                    async for raw in ws:
+                        msg = json.loads(raw)
+                        safe_handle(renderer, msg, log)
+                        if msg.get("type") in ("approval", "done", "error"):
+                            await control.put(msg)
+                finally:  # ulanish uzilsa ham kutayotgan navbat ozod bo'lsin
+                    await control.put({"type": "error", "message": "Server bilan aloqa uzildi"})
 
             recv_task = asyncio.create_task(receiver())
 

@@ -12,7 +12,7 @@ import json
 import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import BackgroundTasks, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -24,6 +24,19 @@ from elnazariy.skills import all_skills
 from elnazariy.store import SessionStore
 
 STATIC = Path(__file__).parent / "static"
+PACKAGE = Path(__file__).resolve().parent.parent
+
+
+def compute_build() -> str:
+    """Kod versiyasi barmoq izi: paket fayllari (yo'l + o'zgartirilgan vaqt). Launcher eski kodli serverni
+    aniqlab, avtomatik qayta ishga tushiradi (aks holda yangilanishdan keyin eski server ishlayveradi)."""
+    import hashlib
+
+    h = hashlib.sha1()
+    for p in sorted(PACKAGE.rglob("*")):
+        if p.suffix in (".py", ".html", ".js", ".css", ".md") and "__pycache__" not in p.parts:
+            h.update(f"{p.relative_to(PACKAGE).as_posix()}:{p.stat().st_mtime_ns}".encode())
+    return h.hexdigest()[:12]
 APPROVAL_TIMEOUT = 300
 EMPTY_MCP = '{\n  "mcpServers": {}\n}'
 
@@ -186,7 +199,8 @@ def _tool_source(spec) -> str:
 
 
 def create_app(settings: Settings, store: SessionStore, agent_factory, registry=None, mcp=None,
-               warmup=None) -> FastAPI:
+               warmup=None, on_shutdown=None) -> FastAPI:
+    build = compute_build()
     from contextlib import asynccontextmanager
 
     @asynccontextmanager
@@ -212,7 +226,22 @@ def create_app(settings: Settings, store: SessionStore, agent_factory, registry=
     @app.get("/health")
     def health():
         return {"ok": True, "model": settings.model, "version": __version__, "port": settings.port,
-                "home": str(settings.home)}
+                "home": str(settings.home), "build": build}
+
+    @app.post("/api/shutdown")
+    async def shutdown(background: BackgroundTasks):
+        """Serverni to'xtatish (ilovadagi "O'chirish" tugmasi, `elnazariy stop`). Ilova oynalari ham yopiladi."""
+        await hub.broadcast_global({"type": "server_shutdown"})
+        for rt in list(hub.runtimes.values()):
+            if rt.task and not rt.task.done():
+                rt.task.cancel()
+        if on_shutdown is not None:
+            async def later():
+                await asyncio.sleep(0.2)  # javob mijozga yetib borsin
+                on_shutdown()
+
+            background.add_task(later)
+        return {"ok": True}
 
     @app.get("/api/models")
     async def models():

@@ -75,6 +75,20 @@ def test_pick_folder_cancelled(monkeypatch):
     assert DesktopApi().pick_folder() is None
 
 
+def test_quit_destroys_window(monkeypatch):
+    import webview
+
+    class W:
+        destroyed = False
+
+        def destroy(self):
+            W.destroyed = True
+
+    monkeypatch.setattr(webview, "windows", [W()])
+    DesktopApi().quit()
+    assert W.destroyed
+
+
 def test_open_path(monkeypatch, tmp_path):
     opened = []
     monkeypatch.setattr(desktop, "_startfile", lambda p: opened.append(p))

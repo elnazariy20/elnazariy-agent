@@ -39,7 +39,8 @@ export type GlobalEvent =
   | { type: "session_created"; session: Session }
   | { type: "session_updated"; session: Session }
   | { type: "session_deleted"; id: string }
-  | { type: "focus_session"; id: string };
+  | { type: "focus_session"; id: string }
+  | { type: "server_shutdown" };
 
 export interface ToolInfo {
   name: string;
