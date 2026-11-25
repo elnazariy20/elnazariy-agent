@@ -7,13 +7,26 @@ turganda ham ruxsat so'rovi / todo yangilanishi darhol mijozga yetadi.
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import re
 import traceback
-from typing import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from pathlib import Path
 
-from elnazariy.agent.events import Done, Error, Event, TextDelta, Thinking, ToolEnd, ToolStart
+from elnazariy.agent.events import (
+    Done,
+    Error,
+    Event,
+    TextDelta,
+    Thinking,
+    ToolEnd,
+    ToolStart,
+)
+from elnazariy.agent.understand import annotate
 from elnazariy.config import Settings
 from elnazariy.llm.ollama import OllamaUnavailable
+from elnazariy.tools.paths import _inside, desktop_dir
 from elnazariy.tools.registry import Registry, ToolContext
 from elnazariy.tools.uzbek import looks_uzbek, normalize_uz
 
@@ -23,6 +36,42 @@ RETRY_UZ = ("Javobing oʻzbek tilida emas. Xuddi shu javobni faqat oʻzbek tilid
 RETRY_CLAIM = ("Sen oʻzgartirdim/yaratdim deb aytding, lekin bu navbatda hech qanday faylni oʻzgartirmading "
                "(edit_file, write_file va h.k. chaqirilmadi). Agar oʻzgartirish kerak boʻlsa, hozir asbob bilan "
                "haqiqatan bajar va tekshir. Kerak boʻlmasa — nima qilganingni rostini ayt.")
+INTERRUPTED = "[Bu vazifa toʻxtatildi va tugallanmadi. Keyingi xabar — yangi koʻrsatma, avval oʻshani bajar.]"
+REPEATED = ("[Bu chaqiruv shu navbatda aynan shu argumentlar bilan allaqachon bajarilgan — natija oʻzgarmaydi. "
+            "Takrorlama: boshqa yoʻl tanla yoki foydalanuvchiga ayt.]\n")
+EMPTY = re.compile(r"^(Hech narsa topilmadi|Papka topilmadi|Fayl topilmadi|Topilmadi)", re.IGNORECASE)
+EMPTY_LIMIT = 3
+STOP_SEARCH = ("\n\n[{n} ta qidiruv ketma-ket natija bermadi. Qidirishni toʻxtat. Agar foydalanuvchi yangi narsa "
+               "yaratishni yoki taxminiy maʼlumot soʻragan boʻlsa — oʻzing yarat. Aks holda topilmaganini qisqa "
+               "ayt va aniq joyini soʻra.]")
+DESKTOP_WORDS = re.compile(r"\bish\s*stol", re.IGNORECASE)
+WRONG_PLACE = ("\n\n[Diqqat: foydalanuvchi ish stolida soʻragan, lekin bu {path} — ish stolida emas. "
+               "Ish stoli: {desktop}. Toʻgʻri joyga qayta yarating.]")
+
+
+def _written_path(args: dict, workspace) -> Path | None:
+    raw = args.get("path") or args.get("out_path")
+    if not raw:
+        return None
+    p = Path(os.path.expanduser(str(raw)))
+    return (p if p.is_absolute() else Path(workspace) / p).resolve()
+
+
+WRITTEN_ROWS = re.compile(r"(\d+) ta maʼlumot qatori")
+COUNT_MISMATCH = ("\n\n[Diqqat: foydalanuvchi {want} ta soʻragan, siz {got} ta maʼlumot qatori yozdingiz. "
+                  "Aynan {want} ta qilib qayta yozing.]")
+_COUNT = re.compile(r"(?<![\d.,:/-])(\d{1,4})(?![\d.,:/-])\s*(?:ta\b|nafar\b)?")
+
+
+def requested_count(text: str) -> int | None:
+    """So'rovdagi yagona son (2..1000) — masalan "10 ta xodim". Bir nechta son bo'lsa — noaniq, None."""
+    nums = {int(m.group(1)) for m in _COUNT.finditer(text)}
+    if len(nums) != 1:
+        return None
+    n = nums.pop()
+    return n if 2 <= n <= 1000 else None
+
+
 CLAIMED_CHANGE = re.compile(
     r"\b(tuzatdim|tuzatildi|yaratdim|yaratildi|yozdim|saqladim|saqlandi|oʻzgartirdim|oʻzgartirildi|"
     r"qoʻshdim|oʻchirdim|tahrirladim|yangiladim)\b", re.IGNORECASE)
@@ -52,7 +101,19 @@ class Agent:
         self.history = []
 
     def load_history(self, messages: list[dict]) -> None:
-        self.history = list(messages)
+        """Eski (yopilmagan) uzilgan navbatlarni ham tuzatadi: asbob natijasidan keyin darhol yangi savol
+        kelsa, model eski qidiruvni davom ettirardi (2026-11-25 suhbati)."""
+        out: list[dict] = []
+        for m in messages:
+            if m.get("role") == "user" and out and _unclosed(out[-1]):
+                out.append({"role": "assistant", "content": INTERRUPTED})
+            out.append(m)
+        self.history = out
+
+    def close_turn(self) -> None:
+        """Navbat javobsiz tugasa (to'xtatildi, xato, qadam chegarasi) — tarixga yopuvchi xabar."""
+        if self.history and _unclosed(self.history[-1]):
+            self.history.append({"role": "assistant", "content": INTERRUPTED})
 
     async def run(self, user_text: str, images: list[str] | None = None) -> AsyncIterator[Event]:
         queue: asyncio.Queue[Event] = asyncio.Queue()
@@ -77,6 +138,7 @@ class Agent:
                     await task
                 except (asyncio.CancelledError, Exception):  # noqa: BLE001
                     pass
+            self.close_turn()
 
     async def _guarded_loop(self, user_text: str, ctx: ToolContext, emit: Emit, images=None) -> None:
         try:
@@ -90,13 +152,17 @@ class Agent:
             await emit(Error(f"Ichki xato ({type(e).__name__}): {e}"))
 
     async def _loop(self, user_text: str, ctx: ToolContext, emit: Emit, images=None) -> None:
-        message = {"role": "user", "content": user_text}
+        message = {"role": "user", "content": annotate(user_text)}
         if images:
             message["images"] = list(images)  # yo'llar; base64 ga Ollama mijozi o'giradi
         self.history.append(message)
         max_steps = self.settings.max_steps
         retry_at: int | None = None  # tuzatish so'rovi (til yoki soxta da'vo) qo'shilgan joy — bir martalik
         changed = False  # shu navbatda fayl/tizim haqiqatan o'zgartirildimi (write/exec asbobi muvaffaqiyatli)
+        done_calls: dict[str, str] = {}  # shu navbatdagi o'qish chaqiruvlari → natija (takrorni oldini olish)
+        empty_streak = 0
+        wanted = requested_count(user_text)
+        wants_desktop = bool(DESKTOP_WORDS.search(user_text))
         for _ in range(max_steps):
             messages = [{"role": "system", "content": self.system_prompt()}]
             if self.context is not None:
@@ -138,14 +204,48 @@ class Agent:
 
             for call in calls:
                 await emit(ToolStart(call.id, call.name, call.arguments))
-                result = await self.registry.call(call.name, call.arguments, ctx)
                 spec = self.registry.spec(call.name)
-                if result.ok and spec is not None and spec.risk in ("write", "exec"):
-                    changed = True
-                await emit(ToolEnd(call.id, call.name, result.ok, result.output, result.files))
-                self.history.append({"role": "tool", "tool_name": call.name, "content": result.output})
+                key = f"{call.name}:{json.dumps(call.arguments, sort_keys=True, ensure_ascii=False)}"
+                is_read = spec is not None and spec.risk == "read"
+                if is_read and key in done_calls:
+                    # eval/suhbat: model bir xil qidiruvni ketma-ket takrorlardi — qayta bajarmaymiz
+                    raw = done_calls[key]
+                    ok, output, out_files = True, REPEATED + raw, []
+                else:
+                    result = await self.registry.call(call.name, call.arguments, ctx)
+                    ok, raw, out_files = result.ok, result.output, result.files
+                    output = raw
+                    if result.ok and spec is not None and spec.risk in ("write", "exec"):
+                        changed = True
+                        done_calls.clear()  # tizim o'zgardi — oldingi o'qishlar eskirgan
+                    elif is_read:
+                        done_calls[key] = raw
+                if is_read:
+                    # natijasiz qidiruvlar ketma-ket ko'paysa — to'xtashni aytamiz (suhbatda 12 ta bo'sh qidiruv bo'lgan)
+                    empty_streak = empty_streak + 1 if EMPTY.match(raw.strip()) else 0
+                    if empty_streak >= EMPTY_LIMIT:
+                        output += STOP_SEARCH.format(n=empty_streak)
+                else:
+                    empty_streak = 0
+                if ok and wants_desktop and spec is not None and spec.risk == "write":
+                    where = _written_path(call.arguments, ctx.workspace)
+                    if where is not None and not _inside(where, desktop_dir()):
+                        # eval: "ish stolida yarat" desa ham model nisbiy yo'lga (ish papkasiga) yozardi
+                        output += WRONG_PLACE.format(path=where, desktop=desktop_dir())
+                if ok and wanted is not None:
+                    got = WRITTEN_ROWS.search(raw)
+                    if got and int(got.group(1)) != wanted:
+                        # eval: "10 ta xodim" so'ralganda model 9 tasini yozib "10 ta" der edi
+                        output += COUNT_MISMATCH.format(want=wanted, got=got.group(1))
+                await emit(ToolEnd(call.id, call.name, ok, output, out_files))
+                self.history.append({"role": "tool", "tool_name": call.name, "content": output})
 
         await emit(Error(
             f"{max_steps} qadam chegarasiga yetildi, vazifa tugallanmadi. "
             "Vazifani kichikroq qismlarga boʻlib qayta soʻrang."
         ))
+
+
+def _unclosed(m: dict) -> bool:
+    """Navbat yakuniy javobsiz qolganmi: oxirgi xabar asbob natijasi yoki asbob chaqiruvi."""
+    return m.get("role") == "tool" or bool(m.get("role") == "assistant" and m.get("tool_calls"))

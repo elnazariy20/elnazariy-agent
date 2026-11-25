@@ -10,6 +10,25 @@ def claude_dir() -> Path:
     return (Path.home() / ".claude").resolve()
 
 
+def _known_folder(name: str, fallback: str) -> Path:
+    """Windows ro'yxatidagi haqiqiy papka (OneDrive'ga ko'chirilgan bo'lsa ham)."""
+    try:
+        import winreg
+
+        key = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            return Path(os.path.expandvars(winreg.QueryValueEx(k, name)[0]))
+    except (ImportError, OSError):
+        return Path.home() / fallback
+
+
+def desktop_dir() -> Path:
+    """Ish stoli. ELNAZARIY_DESKTOP — sinov/eval uchun (haqiqiy ish stoliga tegmaslik)."""
+    env = os.environ.get("ELNAZARIY_DESKTOP")
+    return Path(env).resolve() if env else _known_folder("Desktop", "Desktop").resolve()
+
+
+
 def _inside(path: Path, root: Path) -> bool:
     p = os.path.normcase(str(path))
     r = os.path.normcase(str(root))
@@ -23,7 +42,7 @@ SECRET_NAMES = {".credentials.json", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa
 def resolve_path(p: str, workspace: Path, write: bool) -> Path:
     """Yo'lni to'liq ochadi (symlink, .., ~) va ruxsatni tekshiradi.
 
-    O'qish: workspace yoki ~/.claude ichida. Yozish: faqat workspace ichida. Maxfiy kalit fayllari — hech qachon.
+    O'qish: workspace, ish stoli yoki ~/.claude ichida. Yozish: workspace yoki ish stoli ichida. Maxfiy kalit fayllari — hech qachon.
     """
     ws = Path(workspace).resolve()
     raw = Path(os.path.expanduser(str(p).strip()))
@@ -33,9 +52,11 @@ def resolve_path(p: str, workspace: Path, write: bool) -> Path:
         raise PermissionError(f"Ruxsat yoʻq: {full.name} — maxfiy kirish kaliti fayli, agent uni ochmaydi")
     if _inside(full, ws):
         return full
+    if _inside(full, desktop_dir()):  # "ish stolida papka och" — foydalanuvchining odatiy so'rovi
+        return full
     if not write and _inside(full, claude_dir()):
         return full
-    where = "workspace" if write else "workspace yoki ~/.claude"
+    where = "workspace yoki ish stoli" if write else "workspace, ish stoli yoki ~/.claude"
     raise PermissionError(f"Ruxsat yoʻq: {p} — faqat {where} ichida ishlash mumkin ({ws})")
 
 

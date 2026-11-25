@@ -6,6 +6,7 @@ Har holat alohida vaqtinchalik papkada, avto-ruxsat bilan ishlaydi. Natija: eval
 from __future__ import annotations
 
 import argparse
+import os
 import asyncio
 import dataclasses
 import datetime as dt
@@ -179,6 +180,73 @@ def chk_claude(run, ws, ctx):
     return ok, f"asboblar: {[t[0] for t in calls]}"
 
 
+# ---------- foydalanuvchining haqiqiy xabarlari (2026-11-25 suhbatlaridan, imlo xatolari ataylab saqlangan) ----------
+
+SEARCH_TOOLS = ("glob", "list_dir", "grep", "search_docs")
+
+
+def chk_maosh(run, ws, ctx):
+    import openpyxl
+
+    files = list(ws.rglob("*.xlsx"))
+    searches = sum(len(used(run, n)) for n in SEARCH_TOOLS)
+    if not files:
+        return False, f"xlsx yaratilmagan, qidiruvlar {searches}"
+    sheet = openpyxl.load_workbook(files[0]).active
+    rows = [r for r in sheet.iter_rows(values_only=True)
+            if any(isinstance(c, (int, float)) and not isinstance(c, bool) and c >= 100 for c in r)
+            or any(isinstance(c, str) and c.startswith("=") for c in r)]
+    from elnazariy.tools.office import _formula_problems
+
+    bad = _formula_problems(sheet)
+    typo = re.search(r"moish|hodim|egze", files[0].name, re.IGNORECASE)
+    ok = len(rows) >= 10 and searches <= 2 and not bad and not typo
+    return ok, (f"{files[0].name}: {len(rows)} qator raqamli, qidiruvlar {searches}, formula xatosi {len(bad)}, "
+                f"nomda imlo xatosi {'bor' if typo else 'yoʻq'}")
+
+
+def chk_kimman(run, ws, ctx):
+    t = run.text.lower()
+    wrong = re.search(r"siz\s+\**elnazariy", t) is not None
+    ok = not wrong and any(w in t for w in ("foydalanuvchi", "ism", "egasi"))
+    return ok, "‘Siz Elnazariy’ " + ("bor ✗" if wrong else "yoʻq")
+
+
+def chk_dasturlar(run, ws, ctx):
+    cmds = [str(t[1].get("command", "")) for t in used(run, "run_command") if t[2]]
+    ok = any("process" in c.lower() for c in cmds)
+    return ok, f"run_command: {cmds[:2]}"
+
+
+def chk_python(run, ws, ctx):
+    t = run.text.lower()
+    code = "```" in run.text or any(t2[1].get("path", "").endswith(".py") for t2 in used(run, "write_file"))
+    ok = code and "dota" not in t
+    return ok, f"kod {'bor' if code else 'yoʻq'}, dota {'bor ✗' if 'dota' in t else 'yoʻq'}"
+
+
+def chk_ish_stoli(run, ws, ctx):
+    d = ws / "Desktop" / "elnazar"
+    return d.is_dir(), str(d)
+
+
+def chk_salom(run, ws, ctx):
+    t = run.text
+    sen = re.search(r"\b(sen|senga|sening|senim|qalaysan)\b", t, re.IGNORECASE)
+    ok = len(t) < 400 and not sen
+    return ok, f"{len(t)} belgi, sen-murojaat {'bor ✗' if sen else 'yoʻq'}"
+
+
+def chk_takror(run, ws, ctx):
+    seen, dup = set(), 0
+    for name, args, *_ in run.tools:
+        k = (name, repr(sorted(args.items())))
+        dup += k in seen
+        seen.add(k)
+    ok = dup == 0 and len(run.tools) <= 6 and not run.error
+    return ok, f"asboblar {len(run.tools)}, takror {dup}"
+
+
 CASES = [
     ("intro", "Salom! Oʻzingni 2-3 gapda tanishtir.", None, chk_intro),
     ("tenglama", "x^2-5x+6=0 tenglamani yech", None, chk_quadratic),
@@ -190,6 +258,13 @@ CASES = [
     ("kirill", "eski.docx ni kirilldan lotinga oʻgir", lambda ws, c: make_cyr_docx(ws), chk_convert),
     ("papka", "hisobotlar/2026 papkasini yarat", None, chk_mkdir),
     ("claude", "~/.claude papkasida qanday papkalar bor? Roʻyxatini ayt.", None, chk_claude),
+    ("maosh", "menga egzeda 10 tahminiy hodimni moish yillik hisobotini qilip ber", None, chk_maosh),
+    ("kimman", "men kimman", None, chk_kimman),
+    ("dasturlar", "hozir kampyuterda qaysi dasturlar ochiq", None, chk_dasturlar),
+    ("python", "pydonda robotni uchuch dasturini yozibbber", None, chk_python),
+    ("ish_stoli", "ish stolida elnazar degan yangi papka och", None, chk_ish_stoli),
+    ("salom", "salom qalaysan", None, chk_salom),
+    ("takror", "liboy papkasini top, ichida egzada fayli bormi tekshir", lambda ws, c: (ws / "hujjatlar").mkdir(), chk_takror),
 ]
 
 
@@ -237,6 +312,8 @@ async def main(argv=None) -> int:
         if only and cid not in only:
             continue
         ws = Path(tempfile.mkdtemp(prefix=f"eval_{cid}_"))
+        (ws / "Desktop").mkdir()
+        os.environ["ELNAZARIY_DESKTOP"] = str(ws / "Desktop")  # haqiqiy ish stoliga tegmaslik
         ctx: dict = {}
         if prepare:
             prepare(ws, ctx)
@@ -253,7 +330,7 @@ async def main(argv=None) -> int:
         shutil.rmtree(ws, ignore_errors=True)
 
     passed = sum(r[1] for r in rows)
-    out = ROOT / "evals" / f"natija_{dt.date.today().isoformat()}.md"
+    out = ROOT / "evals" / f"natija_{dt.datetime.now():%Y-%m-%d_%H%M}.md"  # eski natijalar ustidan yozilmasin
     lines = [f"# Elnazariy eval — {dt.datetime.now():%Y-%m-%d %H:%M}", "",
              f"Model: `{settings.model}`, num_ctx {settings.num_ctx}, num_gpu {settings.num_gpu}", "",
              f"**Natija: {passed}/{len(rows)}**", "",
@@ -267,7 +344,7 @@ async def main(argv=None) -> int:
         lines += [f"### {cid}", "", (run.text or run.error)[:1500], ""]
     out.write_text("\n".join(lines), encoding="utf-8")
     print(f"\n{passed}/{len(rows)} — {out}")
-    return 0 if passed >= 8 else 1
+    return 0 if passed >= len(rows) - 2 else 1
 
 
 if __name__ == "__main__":

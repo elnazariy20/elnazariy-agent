@@ -66,6 +66,47 @@ def _style_sheet(sh, rows: list[list], r0: int, c0: int, header: bool, widths: d
         sh.column_dimensions[letter.upper()].width = float(w)
 
 
+# Formula tekshiruvi: faqat sonli formulalar (arifmetika va SUM/AVERAGE...) — matn formulalari (&, CONCATENATE)
+# tekshirilmaydi. Eval: model ustun qo'shib, =C2*12 ni matn ustuniga qaratgan (Excel'da #VALUE!).
+_REF = re.compile(r"(?<![A-Za-z0-9_$])\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?(?![A-Za-z0-9_(])")
+_FUNC = re.compile(r"([A-Z][A-Z0-9.]*)\(")
+_NUMERIC_FUNCS = {"SUM", "AVERAGE", "MIN", "MAX", "PRODUCT", "ROUND", "ROUNDUP", "ROUNDDOWN", "ABS", "INT",
+                  "SQRT", "POWER", "LOG10", "LN", "EXP", "MEDIAN"}
+
+
+def _is_text(v) -> bool:
+    return isinstance(v, str) and v.strip() != "" and not v.startswith("=")
+
+
+def _formula_problems(sh) -> list[str]:
+    from openpyxl.utils.cell import column_index_from_string
+
+    out = []
+    for row in sh.iter_rows():
+        for c in row:
+            f = c.value
+            if not (isinstance(f, str) and f.startswith("=")):
+                continue
+            body = f[1:].upper()
+            if '"' in body or "&" in body or set(_FUNC.findall(body)) - _NUMERIC_FUNCS:
+                continue  # matnli yoki noma'lum funksiya — semantikasini bilmaymiz
+            for m in _REF.finditer(body):
+                c1, r1, c2, r2 = m.groups()
+                if c2 is None:
+                    v = sh[f"{c1}{r1}"].value
+                    if _is_text(v):
+                        out.append(f"{c.coordinate}: {f} — {c1}{r1} da son emas, matn bor ({v!r})")
+                    continue
+                cells = [sh.cell(row=r, column=col).value
+                         for r in range(int(r1), int(r2) + 1)
+                         for col in range(column_index_from_string(c1), column_index_from_string(c2) + 1)]
+                filled = [v for v in cells if v not in (None, "")]
+                if filled and all(_is_text(v) for v in filled):
+                    out.append(f"{c.coordinate}: {f} — {c1}{r1}:{c2}{r2} oraligʻida son yoʻq, faqat matn "
+                               f"({filled[0]!r}…)")
+    return out
+
+
 def _write_rows(sh, rows: list[list], r0: int, c0: int) -> list[list]:
     written = []
     for i, row in enumerate(rows):
@@ -156,6 +197,10 @@ def excel_write(
     written = _write_rows(sh, data, r0, c0)
     for cell, f in (formulas or {}).items():
         sh[cell.upper()] = f
+    problems = _formula_problems(sh)
+    if problems:  # saqlamaymiz — model ustun harfini tuzatib qayta yozadi
+        return ToolResult(False, "Formula xatosi (fayl saqlanmadi), ustun harflarini tekshirib qayta yoz:\n"
+                          + "\n".join(problems[:5]))
     _style_sheet(sh, data, r0, c0, header_style, col_widths)
     wb.calculation.fullCalcOnLoad = True  # Excel ochilganda formulalar hisoblanadi
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -172,7 +217,8 @@ def excel_write(
                 return ToolResult(False, f"Tekshiruv xatosi: {i + r0}-qator {j + c0}-ustun: kutilgan {want!r}, yozilgan {got!r}")
     name = rel(p, ctx.workspace)
     extra = f", {len(formulas)} ta formula (Excel ochilganda hisoblanadi)" if formulas else ""
-    return ToolResult(True, f"Yozildi va tekshirildi: {name} › {sheet} ({len(data)} qator{extra})", files=[name])
+    rows = f"sarlavha + {len(data) - 1} ta maʼlumot qatori" if header_style and data else f"{len(data)} ta maʼlumot qatori"
+    return ToolResult(True, f"Yozildi va tekshirildi: {name} › {sheet} ({rows}{extra})", files=[name])
 
 
 @tool(
@@ -332,6 +378,7 @@ def word_write(ctx, path: str, blocks: list[dict], append: bool = False) -> Tool
     else:
         doc = Document()
         _setup_styles(doc)
+        blocks = _promote_title(blocks)
     try:
         for b in blocks:
             _add_block(doc, b, ctx)
@@ -345,6 +392,20 @@ def word_write(ctx, path: str, blocks: list[dict], append: bool = False) -> Tool
         return ToolResult(False, f"Tekshiruv xatosi: hujjatda topilmadi: {missing[:3]}")
     name = rel(p, ctx.workspace)
     return ToolResult(True, f"{'Qoʻshildi' if append else 'Yaratildi'} va tekshirildi: {name} ({len(blocks)} blok)", files=[name])
+
+
+def _promote_title(blocks: list[dict]) -> list[dict]:
+    """Yangi hujjatda sarlavha bloki bo'lmasa, birinchi qisqa paragraf — sarlavha (Heading 1).
+
+    Eval: kichik model sarlavhani {type:paragraph,bold:true} qilib yozardi — Word navigatsiyasi va mundarijada
+    sarlavha ko'rinmasdi."""
+    if not blocks or any(b.get("type") == "heading" for b in blocks):
+        return blocks
+    first = blocks[0]
+    text = str(first.get("text", "")).strip()
+    if first.get("type") == "paragraph" and text and len(text) <= 120 and "\n" not in text:
+        return [{"type": "heading", "text": text, "level": 1}] + blocks[1:]
+    return blocks
 
 
 def _iter_block_items(doc):

@@ -182,3 +182,61 @@ async def test_word_edit_not_found(call, ws):
     Document().save(ws / "n.docx")
     r = await call("word_edit", path="n.docx", old="yoq", new="x")
     assert not r.ok and "topilmadi" in r.output
+
+
+async def test_word_write_promotes_bold_first_paragraph_to_title(call, ws):
+    # eval: model sarlavhani {type:paragraph,bold:true} qilib yozardi — Word'da sarlavha (Heading) bo'lmasdi
+    from docx import Document
+
+    blocks = [{"type": "paragraph", "text": "Sotuv hisoboti", "bold": True},
+              {"type": "table", "rows": [["A", "B"], ["x", 1]], "header": True},
+              {"type": "paragraph", "text": "Xulosa: hammasi yaxshi."}]
+    r = await call("word_write", path="h.docx", blocks=blocks)
+    assert r.ok, r.output
+    paras = Document(str(ws / "h.docx")).paragraphs
+    assert paras[0].text == "Sotuv hisoboti" and paras[0].style.name.lower().startswith(("heading", "title"))
+    assert not paras[-1].style.name.lower().startswith("heading")
+
+
+async def test_word_write_keeps_explicit_headings_and_append(call, ws):
+    from docx import Document
+
+    r = await call("word_write", path="h.docx", blocks=[{"type": "heading", "text": "Bosh", "level": 1},
+                                                         {"type": "paragraph", "text": "Oddiy", "bold": True}])
+    assert r.ok
+    r = await call("word_write", path="h.docx", append=True, blocks=[{"type": "paragraph", "text": "Qoʻshimcha"}])
+    styles = [p.style.name.lower() for p in Document(str(ws / "h.docx")).paragraphs]
+    assert styles[1] == styles[2] and not styles[1].startswith("heading")
+
+
+async def test_excel_write_rejects_formula_pointing_at_text(call, ws):
+    # eval: model "Familiya" ustunini qo'shib, =C2*12 ni Lavozim (matn) ustuniga qaratdi → Excel'da #VALUE!
+    data = [["Ism", "Familiya", "Lavozim", "Oylik", "Yillik"],
+            ["Ali", "Valiyev", "Dasturchi", 5000000, "=C2*12"]]
+    r = await call("excel_write", path="m.xlsx", sheet="Maosh", data=data)
+    assert not r.ok
+    assert "C2" in r.output and "Dasturchi" in r.output
+
+
+async def test_excel_write_rejects_sum_over_text_range(call, ws):
+    data = [["Ism", "Oylik"], ["Ali", 5], ["Vali", 6]]
+    r = await call("excel_write", path="m.xlsx", sheet="S", data=data, formulas={"B4": "=SUM(A2:A3)"})
+    assert not r.ok and "A2:A3" in r.output
+
+
+async def test_excel_write_accepts_correct_and_text_formulas(call, ws):
+    data = [["Ism", "Familiya", "Oylik", "Yillik", "Toʻliq ism"],
+            ["Ali", "Valiyev", 5000000, "=C2*12", '=A2&" "&B2'],
+            ["Vali", "Aliyev", 6000000, "=C3*12", "=CONCATENATE(A3,B3)"]]
+    r = await call("excel_write", path="m.xlsx", sheet="Maosh", data=data,
+                   formulas={"C4": "=SUM(C2:C3)", "D4": "=ROUND(AVERAGE(D2:D3),0)", "E4": "=LOG10(C2)"})
+    assert r.ok, r.output
+
+
+async def test_excel_write_reports_data_rows_without_header(call, ws):
+    # model 9 ta xodim + sarlavha yozib, "(10 qator)" ni ko'rib 10 ta yozdim deb o'ylardi
+    data = [["Ism", "Oylik"]] + [[f"X{i}", 100 + i] for i in range(9)]
+    r = await call("excel_write", path="m.xlsx", sheet="S", data=data)
+    assert r.ok and "sarlavha + 9 ta maʼlumot qatori" in r.output
+    r = await call("excel_write", path="n.xlsx", sheet="S", data=data, header_style=False)
+    assert "10 ta maʼlumot qatori" in r.output

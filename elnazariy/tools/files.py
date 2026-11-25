@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
-from pathlib import Path
+import time
+from pathlib import Path, PurePosixPath
 
 from elnazariy.tools.paths import SECRET_NAMES, rel, resolve_path
 from elnazariy.tools.registry import ToolResult, tool
@@ -12,6 +14,10 @@ from elnazariy.tools.registry import ToolResult, tool
 IGNORED_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".superpowers",
                 ".elnazariy_cache"}
 MAX_RESULTS = 200
+# glob ichiga kirmaydigan ulkan tizim papkalari (foydalanuvchi hujjatlari bu yerda bo'lmaydi)
+SYSTEM_DIRS = {"AppData", "Application Data", "Local Settings", "$Recycle.Bin", "System Volume Information",
+               "Windows", "Program Files", "Program Files (x86)", "ProgramData"}
+GLOB_SECONDS = 15
 BINARY_HINTS = {
     ".docx": "word_write", ".doc": "word_write",
     ".xlsx": "excel_write yoki data_export", ".xlsm": "excel_write", ".xls": "excel_write",
@@ -171,18 +177,36 @@ def list_dir(ctx, path: str = ".", depth: int = 1) -> ToolResult:
 )
 def glob(ctx, pattern: str, path: str = ".") -> ToolResult:
     root = resolve_path(path, ctx.workspace, write=False)
-    found = []
-    for f in root.glob(pattern):
-        if f.name.lower() in SECRET_NAMES:
-            continue
-        if f.is_file() and not (set(f.relative_to(root).parts[:-1]) & IGNORED_DIRS):
-            found.append(f)
-    found.sort(key=lambda f: f.stat().st_mtime, reverse=True)
+    pattern = pattern.replace("\\", "/").lstrip("/")
+    # "**" bo'lmasa chuqurlik shablon qismlari bilan cheklanadi (ichkariga keraksiz kirmaslik)
+    max_depth = None if "**" in pattern else pattern.count("/")
+    want_hidden = pattern.startswith(".") or "/." in pattern  # ".github/*.yml" kabi aniq so'rov
+    found, cut = [], False
+    deadline = time.monotonic() + GLOB_SECONDS
+    for dirpath, dirnames, filenames in os.walk(root):
+        d = Path(dirpath)
+        depth = len(d.relative_to(root).parts)
+        # tizim/yashirin papkalarga kirmaymiz: AppData da yuz minglab fayl — "**/*.xlsx" uy papkasida osilib qolardi
+        dirnames[:] = [n for n in dirnames if not _skip_dir(n, want_hidden) and (max_depth is None or depth < max_depth)]
+        for name in filenames:
+            if name.lower() in SECRET_NAMES:
+                continue
+            if PurePosixPath((d / name).relative_to(root).as_posix()).full_match(pattern):
+                found.append(d / name)
+        if time.monotonic() > deadline:
+            cut = True
+            break
+    note = f"\n[{GLOB_SECONDS} s da toʻxtatildi — papka juda katta, aniqroq papka ber]" if cut else ""
     if not found:
-        return ToolResult(True, "Hech narsa topilmadi.")
+        return ToolResult(True, "Hech narsa topilmadi." + note)
+    found.sort(key=lambda f: f.stat().st_mtime, reverse=True)
     shown = [rel(f, ctx.workspace) for f in found[:MAX_RESULTS]]
     tail = f"\n…va yana {len(found) - MAX_RESULTS} ta" if len(found) > MAX_RESULTS else ""
-    return ToolResult(True, f"{len(found)} ta fayl:\n" + "\n".join(shown) + tail)
+    return ToolResult(True, f"{len(found)} ta fayl:\n" + "\n".join(shown) + tail + note)
+
+
+def _skip_dir(name: str, want_hidden: bool = False) -> bool:
+    return name in IGNORED_DIRS or name in SYSTEM_DIRS or (name.startswith(".") and not want_hidden)
 
 
 @tool(
