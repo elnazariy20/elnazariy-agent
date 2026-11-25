@@ -182,6 +182,24 @@ def _summary(name: str, args: dict) -> str:
     return f"{name}\n{json.dumps(args, ensure_ascii=False, indent=2, default=str)}"
 
 
+# Tahlilchidan o'tadigan exec asboblari: asbob nomi -> tekshiriladigan argument
+_GUARDED = {"run_command": "command", "run_python": "code"}
+
+
+def _guard(name: str, kwargs: dict, ctx: ToolContext):
+    """run_command/run_python uchun xavfsizlik verdikti (boshqa asboblar uchun None)."""
+    key = _GUARDED.get(name)
+    if key is None or not isinstance(kwargs.get(key), str):
+        return None
+    from elnazariy.safety import Verdict, check_powershell, check_python
+
+    check = check_powershell if name == "run_command" else check_python
+    try:
+        return check(kwargs[key], Path(ctx.workspace), Path(ctx.workspace))
+    except Exception as e:  # noqa: BLE001 — tahlilchi xatosi amalni jim o'tkazib yubormasligi kerak
+        return Verdict("ask", [f"buyruqni tahlil qilib boʻlmadi ({type(e).__name__})"])
+
+
 class Registry:
     def __init__(self):
         self._tools: dict[str, ToolSpec] = {}
@@ -226,9 +244,27 @@ class Registry:
         except ValueError as e:
             return ToolResult(False, f"Xato: {e}")
 
-        if spec.risk in ("write", "exec") and not ctx.settings.auto_approve:
-            if not await ctx.approve(name, _summary(name, kwargs)):
-                return ToolResult(False, "Foydalanuvchi tomonidan rad etildi. Boshqa yoʻl taklif qil yoki soʻra.")
+        rejected = ToolResult(False, "Foydalanuvchi tomonidan rad etildi. Boshqa yoʻl taklif qil yoki soʻra.")
+        verdict = _guard(name, kwargs, ctx)
+        if verdict is not None and verdict.level == "block":
+            return ToolResult(
+                False,
+                "Bloklandi: " + "; ".join(verdict.reasons)
+                + ". Bu amal xavfsizlik qoidasi bilan taqiqlangan — boshqa yoʻl taklif qil.",
+            )
+        if verdict is not None and verdict.level == "ask":
+            # Avto rejimda ham so'raladi: xavfli amal hech qachon jim bajarilmaydi
+            from elnazariy.safety import DANGER_PREFIX
+
+            summary = DANGER_PREFIX + "; ".join(verdict.reasons) + "\n" + _summary(name, kwargs)
+            if not await ctx.approve(name, summary):
+                return rejected
+        elif (
+            spec.risk in ("write", "exec")
+            and not ctx.settings.auto_approve
+            and not await ctx.approve(name, _summary(name, kwargs))
+        ):
+            return rejected
 
         try:
             if spec.external:
