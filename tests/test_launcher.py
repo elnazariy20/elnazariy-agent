@@ -163,3 +163,17 @@ def test_main_reports_server_failure(monkeypatch, capsys):
 def test_pythonw_path_next_to_python():
     p = launcher.pythonw()
     assert p.name.lower() in ("pythonw.exe", "python.exe") and p.exists()
+
+
+def test_stop_does_not_crash_when_output_cannot_encode_uzbek(settings, monkeypatch):
+    # pipe/eski konsolda stdout cp1251 bo'ladi — "ʻ" (U+02BB) yo'q, print UnicodeEncodeError bilan yiqilardi
+    import io
+    import sys
+
+    monkeypatch.setattr(launcher, "load_settings", lambda: settings)
+    monkeypatch.setattr(launcher, "stop_server", lambda s: True)
+    buf = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(buf, encoding="cp1251", errors="strict"))
+    assert launcher.main(["stop"]) == 0
+    sys.stdout.flush()
+    assert "Elnazariy to'xtatildi." in buf.getvalue().decode("cp1251")

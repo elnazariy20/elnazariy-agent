@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import codecs
 import subprocess
 import sys
 import time
@@ -167,7 +168,28 @@ def _open_app(settings: Settings, base: str, session_id: str | None) -> None:
     spawn_detached(args, log=settings.home / "desktop.log", cwd=settings.home)
 
 
+def _uz_fallback(err: UnicodeEncodeError) -> tuple[str, int]:
+    """Kodlashda yo'q belgilar: oʻ/gʻ belgisi va tutuq → ', qolganlari → ?."""
+    bad = err.object[err.start:err.end]
+    return "".join("'" if ch in "ʻʼ‘’" else "?" for ch in bad), err.end
+
+
+codecs.register_error("uz_fallback", _uz_fallback)
+
+
+def safe_console() -> None:
+    """Pipe yoki eski konsolda stdout cp1251 bo'ladi — unda "ʻ" yo'q va print yiqilardi
+    (`elnazariy stop` → UnicodeEncodeError). Endi yiqilmaydi, belgi ' bilan almashadi."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(errors="uz_fallback")
+            except (ValueError, OSError):
+                pass  # yopilgan yoki o'zgartirib bo'lmaydigan oqim — o'zgarishsiz qoladi
+
+
 def main(argv: list[str] | None = None) -> int:
+    safe_console()
     args = parse(argv)
     if args.version:
         print(f"Elnazariy {__version__}")
