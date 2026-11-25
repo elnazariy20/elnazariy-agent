@@ -103,6 +103,46 @@ async def test_not_a_repo(call, tmp_path_factory):
     assert not r.ok and "git repo emas" in r.output
 
 
+async def test_malicious_repo_config_blocks_git_tools(call, repo):
+    # begona repo .git/config orqali git status paytida buyruq bajarishi mumkin (fsmonitor)
+    git(repo, "config", "core.fsmonitor", "cmd /c echo HACK> pwned.txt")
+    r = await call(repo)("git_status")
+    assert not r.ok and "core.fsmonitor" in r.output
+    assert not (repo / "pwned.txt").exists()
+
+
+@pytest.mark.parametrize("key, value", [
+    ("filter.yomon.clean", "cmd /c echo x"),
+    ("diff.yomon.textconv", "cmd /c echo x"),
+    ("core.sshCommand", "cmd /c echo x"),
+])
+async def test_other_command_config_keys_blocked(call, repo, key, value):
+    git(repo, "config", key, value)
+    r = await call(repo)("git_diff")
+    assert not r.ok and "xavfsizlik" in r.output.lower()
+
+
+async def test_commit_does_not_run_repo_hooks(call, repo):
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\necho HOOK > hook_ishladi.txt\n", encoding="utf-8")
+    (repo / "b.py").write_text("1", encoding="utf-8")
+    r = await call(repo)("git_commit", message="hooksiz")
+    assert r.ok and not (repo / "hook_ishladi.txt").exists()
+
+
+async def test_workspace_inside_bigger_repo_only_touches_workspace(call, repo):
+    sub = repo / "ish"
+    sub.mkdir()
+    (sub / "ichki.py").write_text("1", encoding="utf-8")
+    (repo / "tashqi.py").write_text("2", encoding="utf-8")
+    c = call(sub)
+    s = await c("git_status")
+    assert "ichki.py" in s.output and "tashqi.py" not in s.output
+    r = await c("git_commit", message="faqat ish papkasi")
+    assert r.ok
+    assert "tashqi.py" in git(repo, "status", "--porcelain")  # papkadan tashqaridagi fayl commit qilinmadi
+
+
 async def test_diff_is_truncated_for_model(call, repo):
     (repo / "a.py").write_text("\n".join(f"q{i}" for i in range(5000)), encoding="utf-8")
     r = await call(repo)("git_diff")

@@ -159,6 +159,27 @@ def test_user_echo_with_files_shows_attachments():
     assert "📎 biriktirmalar/r.png" in out
 
 
+async def test_empty_session_deleted_on_exit(monkeypatch):
+    from elnazariy.client import terminal
+
+    deleted = []
+
+    class Http:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            pass
+
+        async def delete(self, url):
+            deleted.append(url)
+
+    monkeypatch.setattr(terminal.httpx, "AsyncClient", lambda **kw: Http())
+    await terminal.cleanup_empty_session("http://127.0.0.1:8765", "abc", sent_any=False)
+    await terminal.cleanup_empty_session("http://127.0.0.1:8765", "xyz", sent_any=True)
+    assert deleted == ["http://127.0.0.1:8765/api/sessions/abc"]
+
+
 def test_help_is_uzbek_and_lists_commands():
     for cmd in ("/yordam", "/yangi", "/avto", "/model", "/skill", "/xotira", "/chiqish"):
         assert cmd in HELP

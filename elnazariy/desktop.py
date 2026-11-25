@@ -40,7 +40,8 @@ class DesktopApi:
 
         if not webview.windows:
             return None
-        result = webview.windows[0].create_file_dialog(webview.FOLDER_DIALOG)
+        kind = webview.FileDialog.FOLDER if hasattr(webview, "FileDialog") else webview.FOLDER_DIALOG
+        result = webview.windows[0].create_file_dialog(kind)
         if not result:
             return None
         return str(result[0] if isinstance(result, (list, tuple)) else result)
@@ -125,8 +126,9 @@ def run_desktop(base_url: str, session_id: str | None, home: Path) -> bool:
 
         _set_app_id()
         url = f"{base_url}/?s={session_id}" if session_id else f"{base_url}/"
-        webview.create_window("Elnazariy", url, js_api=DesktopApi(), width=1240, height=820,
-                              min_size=(720, 520), text_select=True)
+        # 1180x720: 125-150% masshtabli 1080p ekranda ham vazifalar paneli ustiga chiqmaydi
+        webview.create_window("Elnazariy", url, js_api=DesktopApi(), width=1180, height=720,
+                              min_size=(720, 500), text_select=True)
         webview.start(icon=str(ICON))
     finally:
         release_lock(lock)

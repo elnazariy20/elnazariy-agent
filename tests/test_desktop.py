@@ -65,7 +65,7 @@ def test_pick_folder(monkeypatch):
     win = FakeWindow(("D:\\Projects\\test",))
     monkeypatch.setattr(webview, "windows", [win])
     assert DesktopApi().pick_folder() == "D:\\Projects\\test"
-    assert win.calls == [webview.FOLDER_DIALOG]
+    assert win.calls == [webview.FileDialog.FOLDER]
 
 
 def test_pick_folder_cancelled(monkeypatch):

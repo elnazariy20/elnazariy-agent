@@ -286,6 +286,17 @@ async def _create_session(base: str, workspace: Path) -> str:
         return sid
 
 
+async def cleanup_empty_session(base: str, session_id: str, sent_any: bool) -> None:
+    """Hech narsa yozilmagan terminal suhbati ro'yxatni ifloslantirmasin."""
+    if sent_any:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=5) as http:
+            await http.delete(f"{base}/api/sessions/{session_id}")
+    except httpx.HTTPError:
+        pass
+
+
 async def run_terminal(base: str, session_id: str, home: Path) -> None:
     import websockets
 
