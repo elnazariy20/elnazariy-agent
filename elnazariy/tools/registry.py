@@ -183,7 +183,7 @@ def _summary(name: str, args: dict) -> str:
 
 
 # Tahlilchidan o'tadigan exec asboblari: asbob nomi -> tekshiriladigan argument
-_GUARDED = {"run_command": "command", "run_python": "code"}
+_GUARDED = {"run_command": "command", "run_python": "code", "run_tests": None}
 
 
 _FALLBACK_DANGER_PREFIX = "⚠ XAVFLI AMAL: "  # elnazariy.safety yuklanmasa ham ogohlantirish chiqadi
@@ -192,14 +192,20 @@ _FALLBACK_DANGER_PREFIX = "⚠ XAVFLI AMAL: "  # elnazariy.safety yuklanmasa ham
 def _guard(name: str, kwargs: dict, ctx: ToolContext) -> tuple[str, list[str], str] | None:
     """run_command/run_python uchun (daraja, sabablar, ogohlantirish prefiksi); boshqa asboblar uchun None.
     Fail-closed: import yoki tahlil xatosi → "ask", hech qachon jim o'tkazib yuborilmaydi."""
-    key = _GUARDED.get(name)
-    if key is None or not isinstance(kwargs.get(key), str):
+    if name not in _GUARDED:
         return None
+    key = _GUARDED[name]
+    if key is not None and not isinstance(kwargs.get(key), str):
+        return None
+    ws = Path(ctx.workspace)
     try:
         from elnazariy import safety
 
-        check = safety.check_powershell if name == "run_command" else safety.check_python
-        verdict = check(kwargs[key], Path(ctx.workspace), Path(ctx.workspace))
+        if name == "run_tests":  # pytest test fayllarini (conftest ham) import qiladi — tarkibi tekshiriladi
+            verdict = safety.check_pytest(str(kwargs.get("path") or "."), str(kwargs.get("args") or ""), ws, ws)
+        else:
+            check = safety.check_powershell if name == "run_command" else safety.check_python
+            verdict = check(kwargs[key], ws, ws)
         return verdict.level, list(verdict.reasons), safety.DANGER_PREFIX
     except Exception as e:  # noqa: BLE001 — tahlilchi xatosi amalni jim o'tkazib yubormasligi kerak
         return "ask", [f"buyruqni tahlil qilib boʻlmadi ({type(e).__name__})"], _FALLBACK_DANGER_PREFIX

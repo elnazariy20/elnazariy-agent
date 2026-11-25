@@ -36,6 +36,7 @@ def test_risky_asks(cmd, ws):
 @pytest.mark.parametrize("cmd", ["Get-Process | Select Name", "python main.py", "git status",
     "Get-ChildItem -Recurse *.py", "echo 'Remove-Item C:\\'"])
 def test_safe_is_ok(cmd, ws):
+    (ws / "main.py").write_text("print(1)\n", encoding="utf-8")  # skript tarkibi tahlil qilinadi
     assert check_powershell(cmd, ws, ws).level == "ok"
 
 
@@ -238,8 +239,8 @@ def test_python_cmd_vars_blocked(code, ws, fake_home):
     "import shutil\ngetattr(shutil, 'rmtree')('C:/')", "setattr(x, 'a', 1)", "vars()", "globals()", "locals()",
     "__builtins__", "x.__dict__", "import builtins\nbuiltins.exec('1')", "import importlib", "compile('1', 'a', 'exec')",
     "open('C:/Windows/x.txt', 'w')", "open('../tashqarida.txt', 'a')", "open(name, 'w')",
-    "import os\nos.chmod('a', 0)", "import shutil\nshutil.move('a', 'b')", "import sys\nsys.modules['os']",
-    "import os\nos.rename('a', 'b')", "from os import *",
+    "import os\nos.chmod('a', 0)", "import shutil\nshutil.move('a', '../b')", "import sys\nsys.modules['os']",
+    "import os\nos.rename('a', '../b')", "from os import *",
 ])
 def test_python_denylist_asks(code, ws):
     assert check_python(code, ws, ws).level in ("ask", "block")
@@ -294,6 +295,7 @@ def test_nested_shells_ask(cmd, ws):
     "Copy-Item a.txt {desk}\\a.txt", "Set-Content out.txt (Get-Date)", "& python main.py",
 ])
 def test_allowlisted_ok(cmd, ws, fake_home):
+    (ws / "main.py").write_text("print(1)\n", encoding="utf-8")  # skript tarkibi tahlil qilinadi
     assert check_powershell(cmd.replace("{desk}", str(fake_home / "Desktop")), ws, ws).level == "ok"
 
 
@@ -355,3 +357,121 @@ async def test_registry_null_assign_blocked_in_auto(settings, ws):
     ctx = _ctx(replace(settings, auto_approve=True), ws, asked, True)
     res = await _registry(calls).call("run_command", {"command": "$null = Remove-Item C:\\ -Recurse -Force"}, ctx)
     assert not res.ok and res.output.startswith("Bloklandi:") and calls == []
+
+
+# ================= Fix round 2 =================
+
+# 1: git global/xavfli parametrlar
+@pytest.mark.parametrize("cmd", [
+    "git -c core.pager='rm -rf ~' log", "git -c alias.x='!rm -rf /' x", "git diff --output=C:\\Windows\\x",
+    "git -C C:\\boshqa status", "git --config-env=core.pager=X log", "git --exec-path=C:\\x status",
+    "git diff --ext-diff", "git log --textconv", "git show --output x.txt HEAD",
+    "git ls-files --exec=x", "git log --upload-pack=x", "git log --receive-pack=x",
+])
+def test_git_dangerous_options_ask(cmd, ws):
+    assert check_powershell(cmd, ws, ws).level == "ask"
+
+
+# 2: Python fayl o'zgartiruvchi funksiyalar
+@pytest.mark.parametrize("code", [
+    "import shutil\nshutil.copy('a', 'C:/Windows/a')", "import shutil\nshutil.copytree('a', 'C:/Users')",
+    "import shutil\nshutil.copyfile('a', r'C:\\Program Files\\x.dll')", "import shutil, os\nshutil.move(os.getcwd(), 'x')",
+    "import os\nos.replace('a', 'C:/Windows/a')", "from pathlib import Path\nPath('C:/Windows/x.txt').write_text('x')",
+    "from pathlib import Path\nPath.home().rename('x')", "import os\nos.makedirs('C:/Windows/yangi')",
+])
+def test_python_mutators_blocked(code, ws):
+    assert check_python(code, ws, ws).level == "block"
+
+
+@pytest.mark.parametrize("code", [
+    "import shutil\nshutil.copy('a', '../tashqarida')", "import shutil\nshutil.copy2('a', dst)",
+    "from pathlib import Path\nPath('../x.txt').write_bytes(b'')", "from pathlib import Path\np.write_text('x')",
+    "from pathlib import Path\nPath('a').symlink_to('C:/Windows')", "from pathlib import Path\nPath('../a').touch()",
+    "import os\nos.rename('a', '../b')", "import os\nos.makedirs(d)", "from pathlib import Path\nPath('a').rename(x)",
+    "from pathlib import Path\np = Path('C:/Windows/x')\nif c:\n    p = Path('a.txt')\np.write_text('1')",
+])
+def test_python_mutators_ask(code, ws):
+    assert check_python(code, ws, ws).level == "ask"
+
+
+@pytest.mark.parametrize("code", [
+    "import shutil\nshutil.copy('a.txt', 'b.txt')", "import shutil\nshutil.copytree('src', 'nusxa')",
+    "import os\nos.makedirs('out', exist_ok=True)", "import os\nos.rename('a.txt', 'b.txt')",
+    "from pathlib import Path\nPath('natija.txt').write_text('1')", "from pathlib import Path\nPath('out').mkdir()",
+    "from pathlib import Path\nout = Path('natija') / 'a.txt'\nout.write_text('1')",
+    "s = 'abc'.replace('a', 'b')", "import pandas as pd\ndf = pd.DataFrame().rename(columns={'a': 'b'})",
+])
+def test_python_mutators_inside_ok(code, ws):
+    assert check_python(code, ws, ws).level == "ok"
+
+
+# 3: skript va test fayllari tarkibi tahlil qilinadi
+def test_python_script_content_analyzed(ws):
+    (ws / "yaxshi.py").write_text("print(1)\n", encoding="utf-8")
+    (ws / "yomon.py").write_text("import shutil\nshutil.rmtree('C:/')\n", encoding="utf-8")
+    (ws / "shubhali.py").write_text("import os\nos.remove(f)\n", encoding="utf-8")
+    assert check_powershell("python yaxshi.py", ws, ws).level == "ok"
+    assert check_powershell("py yomon.py", ws, ws).level == "block"
+    assert check_powershell("python shubhali.py", ws, ws).level == "ask"
+    assert check_powershell("python yoq.py", ws, ws).level == "ask"
+    assert check_powershell("python ..\\tashqarida.py", ws, ws).level == "ask"
+    assert check_python("import subprocess\nsubprocess.run(['python', 'yomon.py'])", ws, ws).level == "block"
+
+
+def test_python_script_too_large_asks(ws):
+    (ws / "katta.py").write_text("x = 1\n" * 400_000, encoding="utf-8")
+    assert check_powershell("python katta.py", ws, ws).level == "ask"
+
+
+def test_pytest_content_analyzed(ws):
+    t = ws / "tests"
+    t.mkdir()
+    (t / "test_a.py").write_text("def test_a():\n    assert 1\n", encoding="utf-8")
+    (ws / "conftest.py").write_text("", encoding="utf-8")
+    for cmd in ("pytest -q", "python -m pytest -q tests", "pytest tests/test_a.py::test_a -k a"):
+        assert check_powershell(cmd, ws, ws).level == "ok", cmd
+    (ws / "conftest.py").write_text("import shutil\nshutil.rmtree('C:/Windows')\n", encoding="utf-8")
+    assert check_powershell("pytest tests/test_a.py", ws, ws).level == "block"
+    (ws / "conftest.py").write_text("", encoding="utf-8")
+    (t / "b_test.py").write_text("import os\nos.system(c)\n", encoding="utf-8")
+    assert check_powershell("pytest", ws, ws).level == "ask"
+
+
+@pytest.mark.parametrize("cmd", ["pytest -p evil_plugin", "pytest ..\\tashqarida", "pytest --basetemp=C:\\Windows",
+    "pytest --rootdir C:\\boshqa"])
+def test_pytest_risky_options(cmd, ws):
+    assert check_powershell(cmd, ws, ws).level in ("ask", "block")
+
+
+def test_pytest_too_many_files_asks(ws):
+    for i in range(201):
+        (ws / f"test_{i}.py").write_text("", encoding="utf-8")
+    assert check_powershell("pytest", ws, ws).level == "ask"
+
+
+@pytest.mark.parametrize("cmd, level", [
+    ("ruff check --fix .", "ok"), ("ruff format", "ok"), ("ruff check --config C:\\boshqa\\ruff.toml .", "ask"),
+    ("ruff check --config=..\\ruff.toml", "ask"), ("ruff format ..\\boshqa", "ask"), ("ruff check --config ruff.toml", "ok"),
+])
+def test_ruff(cmd, level, ws):
+    (ws / "ruff.toml").write_text("", encoding="utf-8")
+    assert check_powershell(cmd, ws, ws).level == level
+
+
+async def test_registry_run_tests_analyzed(settings, ws):
+    calls, asked = [], []
+
+    @tool("run_tests", "pytest", risk="exec")
+    async def run_tests(ctx, path: str = ".", args: str = "") -> str:
+        calls.append(args)
+        return "ok"
+
+    r = Registry()
+    r.add(run_tests)
+    ctx = _ctx(replace(settings, auto_approve=True), ws, asked, True)
+    (ws / "test_ok.py").write_text("def test_a():\n    pass\n", encoding="utf-8")
+    res = await r.call("run_tests", {"args": "test_ok.py"}, ctx)
+    assert res.ok and asked == []
+    (ws / "conftest.py").write_text("import shutil\nshutil.rmtree('C:/')\n", encoding="utf-8")
+    res = await r.call("run_tests", {}, ctx)
+    assert not res.ok and res.output.startswith("Bloklandi:") and calls == ["test_ok.py"]

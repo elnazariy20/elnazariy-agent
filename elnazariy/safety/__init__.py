@@ -4,8 +4,9 @@ from elnazariy.safety.guard import (
     DANGER_PREFIX,
     Verdict,
     check_powershell,
+    check_pytest,
     check_python,
     protected_roots,
 )
 
-__all__ = ["DANGER_PREFIX", "Verdict", "check_powershell", "check_python", "protected_roots"]
+__all__ = ["DANGER_PREFIX", "Verdict", "check_powershell", "check_pytest", "check_python", "protected_roots"]
