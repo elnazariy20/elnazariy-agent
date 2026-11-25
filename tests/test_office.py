@@ -240,3 +240,17 @@ async def test_excel_write_reports_data_rows_without_header(call, ws):
     assert r.ok and "sarlavha + 9 ta maʼlumot qatori" in r.output
     r = await call("excel_write", path="n.xlsx", sheet="S", data=data, header_style=False)
     assert "10 ta maʼlumot qatori" in r.output
+
+
+async def test_formula_check_handles_huge_range_fast_and_adds_no_cells(call, ws):
+    import time
+
+    import openpyxl
+
+    data = [["Ism", "Oylik"], ["Ali", 5], ["Vali", 6]]
+    t = time.time()
+    r = await call("excel_write", path="m.xlsx", sheet="S", data=data, formulas={"C1": "=SUM(A1:XFD1048576)"})
+    assert time.time() - t < 3
+    assert r.ok, r.output
+    sh = openpyxl.load_workbook(ws / "m.xlsx").active
+    assert sh.max_row == 3 and sh.max_column == 3

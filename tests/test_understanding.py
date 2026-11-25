@@ -256,3 +256,18 @@ async def test_write_outside_requested_desktop_is_flagged(settings, tmp_path, mo
     agent = _agent(settings, ws, llm, _registry())
     ends = [e for e in [e async for e in agent.run("ish stolida elnazar papkasini yarat")] if e.type == "tool_end"]
     assert ("ish stolida emas" in ends[0].output) is warned
+
+
+@pytest.mark.parametrize("bad", ["home", "root", "parent"])
+def test_misconfigured_desktop_does_not_widen_sandbox(tmp_path, monkeypatch, bad):
+    import pathlib
+
+    home = tmp_path / "home"
+    (home / "Desktop").mkdir(parents=True)
+    monkeypatch.setattr(pathlib.Path, "home", classmethod(lambda cls: home))
+    target = {"home": home, "root": pathlib.Path(home.anchor), "parent": tmp_path}[bad]
+    monkeypatch.setenv("ELNAZARIY_DESKTOP", str(target))
+    ws = home / "ish"
+    ws.mkdir()
+    with pytest.raises(PermissionError):
+        resolve_path(str(home / "boshqa.txt"), ws, write=True)

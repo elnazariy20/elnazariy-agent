@@ -92,14 +92,19 @@ def _formula_problems(sh) -> list[str]:
                 continue  # matnli yoki noma'lum funksiya — semantikasini bilmaymiz
             for m in _REF.finditer(body):
                 c1, r1, c2, r2 = m.groups()
-                if c2 is None:
-                    v = sh[f"{c1}{r1}"].value
-                    if _is_text(v):
-                        out.append(f"{c.coordinate}: {f} — {c1}{r1} da son emas, matn bor ({v!r})")
+                # Faqat varaqning to'ldirilgan chegarasi ichida o'qiladi: =SUM(A1:XFD1048576) milliardlab katak
+                # yaratib, xotirani tugatardi; sh.cell()/sh[...] chegaradan tashqarida yangi katak qo'shadi.
+                ra, ca = int(r1), column_index_from_string(c1)
+                rb, cb = (ra, ca) if c2 is None else (int(r2), column_index_from_string(c2))
+                ra, rb, ca, cb = min(ra, rb), min(max(ra, rb), sh.max_row), min(ca, cb), min(max(ca, cb), sh.max_column)
+                if ra > rb or ca > cb:
                     continue
-                cells = [sh.cell(row=r, column=col).value
-                         for r in range(int(r1), int(r2) + 1)
-                         for col in range(column_index_from_string(c1), column_index_from_string(c2) + 1)]
+                cells = [v for row_vals in sh.iter_rows(min_row=ra, max_row=rb, min_col=ca, max_col=cb, values_only=True)
+                         for v in row_vals]
+                if c2 is None:
+                    if cells and _is_text(cells[0]):
+                        out.append(f"{c.coordinate}: {f} — {c1}{r1} da son emas, matn bor ({cells[0]!r})")
+                    continue
                 filled = [v for v in cells if v not in (None, "")]
                 if filled and all(_is_text(v) for v in filled):
                     out.append(f"{c.coordinate}: {f} — {c1}{r1}:{c2}{r2} oraligʻida son yoʻq, faqat matn "

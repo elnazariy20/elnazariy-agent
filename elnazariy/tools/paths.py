@@ -28,6 +28,16 @@ def desktop_dir() -> Path:
     return Path(env).resolve() if env else _known_folder("Desktop", "Desktop").resolve()
 
 
+def _safe_desktop() -> Path | None:
+    """Ish stoli faqat oddiy pastki papka bo'lsa ruxsat beriladi. Ro'yxatda noto'g'ri sozlangan bo'lsa
+    (uy papkasi, disk ildizi yoki ularning ota-papkasi) — ruxsat kengayib ketmasligi uchun None."""
+    d = desktop_dir()
+    home = Path.home().resolve()
+    if d == Path(d.anchor) or _inside(home, d) or len(d.parts) < 3:
+        return None
+    return d
+
+
 
 def _inside(path: Path, root: Path) -> bool:
     p = os.path.normcase(str(path))
@@ -52,7 +62,8 @@ def resolve_path(p: str, workspace: Path, write: bool) -> Path:
         raise PermissionError(f"Ruxsat yoʻq: {full.name} — maxfiy kirish kaliti fayli, agent uni ochmaydi")
     if _inside(full, ws):
         return full
-    if _inside(full, desktop_dir()):  # "ish stolida papka och" — foydalanuvchining odatiy so'rovi
+    desk = _safe_desktop()
+    if desk is not None and _inside(full, desk):  # "ish stolida papka och" — foydalanuvchining odatiy so'rovi
         return full
     if not write and _inside(full, claude_dir()):
         return full
