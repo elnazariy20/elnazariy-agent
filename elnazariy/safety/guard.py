@@ -10,12 +10,15 @@ o'tadi. Natija — Verdict:
 from __future__ import annotations
 
 import ast
+import configparser
 import fnmatch
 import glob
 import os
 import re
 import shlex
+import stat
 import string
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -352,13 +355,30 @@ _GIT_GLOBAL_RISKY = ("--config-env", "--exec-path", "--git-dir", "--work-tree", 
 _GIT_ARG_RISKY = ("--output", "--ext-diff", "--textconv", "--upload-pack", "--receive-pack", "--exec")
 
 _SCRIPT_MAX_BYTES = 2 * 1024 * 1024
+_WALK_MAX_ENTRIES = 20_000
+_PYTEST_SAFE_SWITCHES = {
+    "-q", "-v", "-x", "-s", "-l", "--lf", "--ff", "--no-header", "--last-failed", "--failed-first", "--exitfirst",
+    "--quiet", "--verbose", "--showlocals", "--co", "--collect-only", "--strict-markers",
+}
+_PYTEST_SAFE_EQ = {"--tb", "--maxfail", "--durations", "--color"}  # --nom=qiymat
+_PYTEST_VALUE_ASK = {"-o", "-c", "-w", "--rootdir", "--confcutdir", "--override-ini", "--ignore", "--deselect",
+                     "--ignore-glob", "-p", "--pyargs"}
+_PYTEST_RISKY_INI = {"addopts", "python_files", "python_classes", "python_functions", "pythonpath",
+                     "required_plugins", "plugins"}
+_PYTEST_CONFIGS = ("pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
+_CONTENT_EXTS = {".py", ".pyw", ".pth", ".ini", ".cfg", ".toml", ".bat", ".cmd", ".ps1"}
+_GIT_RISKY_KEYS = {
+    "core.fsmonitor", "core.hookspath", "core.pager", "core.sshcommand", "core.editor", "core.askpass",
+    "core.gitproxy", "diff.external", "sequence.editor", "remote.uploadpack", "remote.receivepack",
+}
+# typografik qo'shtirnoq/tirelar — PowerShell 5.1 ularni ASCII kabi qabul qiladi
+_TYPO = str.maketrans({
+    "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
+    "\u201c": '"', "\u201d": '"', "\u201e": '"',
+    "\u2013": "-", "\u2014": "-", "\u2015": "-",
+})
 _PYTEST_MAX_FILES = 200
 _PYTEST_SKIP_DIRS = {"node_modules", "__pycache__", "venv", "build", "dist", "site-packages"}
-_PYTEST_VALUE_FLAGS = {
-    "-k", "-m", "-o", "-w", "--tb", "-r", "--durations", "--maxfail", "--deselect", "--ignore", "--ignore-glob",
-    "--log-level", "--import-mode", "--color",
-}
-_PYTEST_PATH_FLAGS = {"-c", "--rootdir", "--confcutdir"}  # o'qiladigan fayl/papka — ish papkasida bo'lishi shart
 _PYTEST_WRITE_FLAGS = {"--basetemp", "--junitxml", "--junit-xml", "--log-file", "--resultlog"}  # yoziladi/o'chiriladi
 _COMMON_PARAMS = (
     "erroraction", "warningaction", "errorvariable", "warningvariable", "outvariable", "outbuffer",
@@ -422,6 +442,9 @@ class _Analyzer:
         self.cwd: Path | None = _full(Path(cwd))
         self.v = Verdict()
         self.depth = 0
+        self.wrote = False  # shu tekshiruvda fayl yozildi (keyin ishga tushirish — so'raladi)
+        self.analyzed: set[str] = set()  # tarkibi tahlil qilingan fayllar (umumiy limit)
+        self.analyzed_bytes = 0
 
     def ask(self, reason: str) -> None:
         self.v.add("ask", reason)
@@ -519,11 +542,39 @@ class _Analyzer:
         for root in self.roots:
             if _same(full, root) and not _same(root, self.ws) and not (self.desktop and _same(root, self.desktop)):
                 return "block", f"{self._gen(root)} oʻzini qayta yozish"
-        if _inside(full, self.ws) or (self.desktop is not None and _inside(full, self.desktop)):
+        if _in_dotgit(full):
+            return "ask", f"git ichki papkasiga yozish (hook/konfiguratsiya — kod bajarilishi mumkin): {full}"
+        if self._in_sandbox(full):
             return "ok", ""
         return "ask", f"ish papkasidan tashqariga yozish: {full}"
 
-    def _target(self, t: str, verb: str, shell: str, write: bool = False) -> Level:
+    def _in_sandbox(self, full: Path) -> bool:
+        return _inside(full, self.ws) or (self.desktop is not None and _inside(full, self.desktop))
+
+    def creatable(self, raw: str) -> tuple[Level, str]:
+        """Papka yaratish (vayron qilmaydi): ish papkasi/ish stoli ichida → ok, aks holda ask; hech qachon block."""
+        full = self.resolve(raw)
+        if full is None or any(ch in str(full) for ch in "*?["):
+            return "ask", f"papka yaratish nishonini aniqlab boʻlmaydi: {_show(raw)}"
+        full = _full(full)
+        if _in_dotgit(full):
+            return "ask", f"git ichki papkasida yaratish: {full}"
+        if self._in_sandbox(full):
+            return "ok", ""
+        return "ask", f"ish papkasidan tashqarida papka yaratish: {full}"
+
+    def note_write(self, path: str | None, python: bool = False) -> None:
+        """Keyinroq ishga tushiriladigan kodni almashtirishi mumkin bo'lgan yozish."""
+        if not python or path is None or Path(path).suffix.lower() in _CONTENT_EXTS or ".git" in path.lower():
+            self.wrote = True
+
+    def exec_after_write(self, what: str) -> None:
+        if self.wrote:
+            self.ask(f"shu buyruqda oldin yozilgan fayl ishga tushirilishi mumkin ({what})")
+
+    def _target(self, t: str, verb: str, shell: str, write: bool = False, mkdir: bool = False) -> Level:
+        if write and not mkdir:
+            self.wrote = True
         if re.match(r"[A-Za-z]{2,}:", t) or t.lower().startswith("registry::"):
             self.ask(f"{verb} (fayl tizimidan tashqari): {_show(t)}")
             return "ask"
@@ -531,7 +582,10 @@ class _Analyzer:
         if exp is None:
             self.ask(f"nishonni aniqlab boʻlmaydi ({verb}): {_show(t)}")
             return "ask"
-        level, reason = self.writable(exp) if write else self.guarded(exp, verb)
+        if mkdir:
+            level, reason = self.creatable(exp)
+        else:
+            level, reason = self.writable(exp) if write else self.guarded(exp, verb)
         self.v.add(level, reason)
         return level
 
@@ -551,6 +605,12 @@ class _Analyzer:
     # ----- PowerShell -----
 
     def ps(self, text: str) -> None:
+        text = text.translate(_TYPO)
+        bare = _strip_strings(text)
+        if re.search(r"(?i)\$\{?env:(?:GIT_|PYTHON|PYTEST_|PATH\b|PATHEXT|COMSPEC)\w*\}?\s*[+]?=(?!=)", bare) or re.search(
+            r"(?i)\b(?:set-item|si|new-item|ni|set-content|add-content|ac|copy-item|cp|cpi)\b[^;|&\n]*?\benv:", bare
+        ):
+            self.ask("git/python/PATH muhit oʻzgaruvchisini oʻrnatish (buyruq bajarilishiga taʼsir qiladi)")
         if re.search(r"(?i)FromBase64String", text) and re.search(r"(?i)\b(iex|invoke-expression)\b", text):
             self.v.add("block", "yashirin (base64) buyruqni bajarish")
         # PowerShell usul chaqiruvi: nomdan keyin darhol "(" (".txt (" — argument, usul emas)
@@ -712,8 +772,9 @@ class _Analyzer:
             for t in targets:
                 self._target(t, "oʻchirish", shell)
         elif name in ("new-item", "copy-item", "set-content", "add-content", "out-file"):
-            self._write_cmd(name, args, shell)
+            self._write_cmd(name, args, shell, toks[0])
         elif name == "move-item":
+            self.wrote = True
             named, pos = _parse_args(args, ("path", "literalpath", "destination", "filter", "include", "exclude"),
                                      cmdsw)
             srcs = named.get("path", []) + named.get("literalpath", []) + pos[:1]
@@ -723,6 +784,7 @@ class _Analyzer:
                 self._target_block_only(d, shell)
             self.ask("koʻchirish")
         elif name == "rename-item":
+            self.wrote = True
             named, pos = _parse_args(args, ("path", "literalpath", "newname"), cmdsw)
             for t in named.get("path", []) + named.get("literalpath", []) + pos[:1]:
                 self._target(t, "qayta nomlash", shell)
@@ -805,13 +867,14 @@ class _Analyzer:
         full = self.resolve(exp) if exp is not None else None
         self.cwd = _full(full) if full is not None else None
 
-    def _write_cmd(self, name: str, args: list[str], shell: str) -> None:
+    def _write_cmd(self, name: str, args: list[str], shell: str, raw: str = "") -> None:
         cmdsw = shell == "cmd"
         if name == "new-item":
             named, pos = _parse_args(args, ("path", "name", "itemtype", "value", "target"), cmdsw)
             kind = (named.get("itemtype") or [""])[0].lower()
             if kind in ("symboliclink", "junction", "hardlink"):
                 self.ask("havola (symlink/junction) yaratish")
+            is_dir = kind.startswith("dir") or _name(raw, shell) == "new-item" and raw.lower() in ("md", "mkdir")
             paths = named.get("path", []) + pos[:1]
             names = named.get("name", [])
             if not paths:
@@ -820,7 +883,7 @@ class _Analyzer:
                 self.ask("yaratish nishoni koʻrsatilmagan")
             for p in paths:
                 for t in [os.path.join(p, nm) for nm in names] or [p]:
-                    self._target(t, "yozish", shell, write=True)
+                    self._target(t, "yozish", shell, write=True, mkdir=is_dir and "value" not in named)
         elif name == "copy-item":
             named, pos = _parse_args(args, ("path", "literalpath", "destination", "filter", "include", "exclude",
                                             "credential"), cmdsw)
@@ -926,6 +989,7 @@ class _Analyzer:
         return full if _inside(full, self.ws) else None
 
     def _script(self, raw: str) -> None:
+        self.exec_after_write("python skript")
         path = self._inside_ws(raw)
         if path is None or not path.is_file():
             self.ask(f"skript ish papkasida topilmadi (tahlil qilib boʻlmaydi): {_show(raw)}")
@@ -933,78 +997,151 @@ class _Analyzer:
         self._analyze_files([path], "skript")
 
     def _analyze_files(self, files: list[Path], what: str) -> None:
-        """Python fayllar tarkibini check_python bilan tekshiradi (hajm cheklangan)."""
-        if len(files) > _PYTEST_MAX_FILES:
-            self.ask(f"{what} fayllari juda koʻp ({len(files)} > {_PYTEST_MAX_FILES}) — tahlil qilinmadi")
-            return
-        texts, total = [], 0
-        for f in files:
+        """Python fayllar va ular import qiladigan ish papkasidagi modullar tarkibini tekshiradi.
+        Umumiy limit (shu tekshiruv bo'yicha): 200 fayl / 2 MB — oshsa so'raladi."""
+        queue = list(files)
+        while queue:
+            f = queue.pop(0)
+            key = os.path.normcase(str(f))
+            if key in self.analyzed:
+                continue
+            self.analyzed.add(key)
+            if len(self.analyzed) > _PYTEST_MAX_FILES:
+                self.ask(f"{what}: tahlil qilinadigan fayllar juda koʻp (> {_PYTEST_MAX_FILES})")
+                return
             try:
-                total += f.stat().st_size
-                if total > _SCRIPT_MAX_BYTES:
-                    self.ask(f"{what} hajmi 2 MB dan katta — tahlil qilinmadi")
+                self.analyzed_bytes += f.stat().st_size
+                if self.analyzed_bytes > _SCRIPT_MAX_BYTES:
+                    self.ask(f"{what}: tahlil qilinadigan kod hajmi 2 MB dan katta")
                     return
-                texts.append((f, f.read_text(encoding="utf-8")))
+                text = f.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 self.ask(f"{what} faylini oʻqib boʻlmadi: {f}")
                 return
-        for f, text in texts:
             before = len(self.v.reasons)
-            self.nested(lambda t=text: self.python(t))
+            box: list = []
+            self.nested(lambda t=text, b=box: b.append(self.python(t)))
             self.v.reasons[before:] = [f"{f.name}: {r}" for r in self.v.reasons[before:]]
+            if box and box[0] is not None:
+                queue += self._local_imports(f, box[0].imports)
+
+    def _local_imports(self, f: Path, imports: list[tuple[str, int, list[str]]]) -> list[Path]:
+        """Import → ish papkasidagi modul fayllari (paketlarning __init__.py lari bilan)."""
+        roots = [f.parent] + ([self.cwd] if self.cwd is not None else []) + [self.ws]
+        out: list[Path] = []
+        for mod, level, names in imports:
+            parts = mod.split(".") if mod else []
+            if level:
+                base = f.parent
+                for _ in range(level - 1):
+                    base = base.parent
+                found = self._resolve_module(base, parts, names) if _inside(base, self.ws) else None
+                if found is None:
+                    self.ask(f"nisbiy importni ish papkasida topib boʻlmadi: {'.' * level}{mod} ({f.name})")
+                    continue
+                out += found
+                continue
+            for r in roots:
+                found = self._resolve_module(r, parts, names)
+                if found:
+                    out += found
+                    break
+        return [x for x in (_full(o) for o in out) if _inside(x, self.ws)]
+
+    @staticmethod
+    def _resolve_module(base: Path, parts: list[str], names: list[str]) -> list[Path] | None:
+        files: list[Path] = []
+        d = base
+        for i, part in enumerate(parts):
+            if i == len(parts) - 1 and (d / f"{part}.py").is_file():
+                files.append(d / f"{part}.py")
+                return files
+            if (d / part / "__init__.py").is_file():
+                files.append(d / part / "__init__.py")
+            elif not (d / part).is_dir():
+                return None
+            d = d / part
+        if not parts and (d / "__init__.py").is_file():
+            files.append(d / "__init__.py")
+        for n in names:
+            if (d / f"{n}.py").is_file():
+                files.append(d / f"{n}.py")
+            elif (d / n / "__init__.py").is_file():
+                files.append(d / n / "__init__.py")
+        return files if files or parts else None
 
     def _pytest(self, args: list[str], shell: str) -> None:
+        self.exec_after_write("pytest")
         targets: list[str] = []
         i = 0
         while i < len(args):
             a = args[i]
             al = a.lower()
-            name, eq, _ = al.partition("=")
-            if al == "-p" or (al.startswith("-p") and len(al) > 2 and not al.startswith("-p=")):
-                plugin = args[i + 1] if al == "-p" and i + 1 < len(args) else a[2:]
-                if not plugin.lower().startswith("no:"):
-                    self.ask(f"pytest plagini yuklanadi: {_show(plugin)}")
-                i += 2 if al == "-p" else 1
-                continue
-            if name in _PYTEST_PATH_FLAGS | _PYTEST_WRITE_FLAGS:
-                value = a[len(name) + 1:] if eq else (args[i + 1] if i + 1 < len(args) else "")
-                i += 1 if eq else 2
-                if name in _PYTEST_WRITE_FLAGS:
-                    self._mutate_path(value, shell)
-                elif self._inside_ws(value, shell) is None:
-                    self.ask(f"pytest {name} ish papkasidan tashqarida: {_show(value)}")
-                continue
-            if name in _PYTEST_VALUE_FLAGS and not eq:
-                i += 2
-                continue
-            if a.startswith("-"):
+            name, eq, value = a.partition("=")
+            nl = name.lower()
+            if al in _PYTEST_SAFE_SWITCHES or re.fullmatch(r"-[vq]+|-r[a-z]*", a, re.IGNORECASE) and not eq:
                 i += 1
-                continue
-            targets.append(a.split("::")[0])
-            i += 1
+            elif nl in ("-k", "-m"):
+                i += 1 if eq else 2
+            elif eq and nl in _PYTEST_SAFE_EQ:
+                i += 1
+            elif al == "-p" and i + 1 < len(args) and args[i + 1].lower() == "no:cacheprovider":
+                i += 2
+            elif nl in _PYTEST_WRITE_FLAGS:
+                target = value if eq else (args[i + 1] if i + 1 < len(args) else "")
+                self._mutate_path(target, shell)
+                self.ask(f"pytest parametri: {_show(a)}")
+                i += 1 if eq else 2
+            elif a.startswith("-"):
+                self.ask(f"pytest parametri xavfsiz roʻyxatda yoʻq: {_show(a)}")
+                i += 2 if nl in _PYTEST_VALUE_ASK and not eq else 1
+            else:
+                targets.append(a.split("::")[0])
+                i += 1
         files: list[Path] = []
+        dirs: list[Path] = []
         for t in targets or ["."]:
             path = self._inside_ws(t, shell)
             if path is None or not path.exists():
                 self.ask(f"test nishoni ish papkasida topilmadi: {_show(t)}")
                 return
-            files += self._conftests_above(path)
+            files += self._package_files_above(path)
+            dirs.append(path if path.is_dir() else path.parent)
             if path.is_dir():
                 found = self._collect_tests(path)
                 if found is None:
-                    self.ask(f"test fayllari juda koʻp (> {_PYTEST_MAX_FILES}) — tahlil qilinmadi")
+                    self.ask(f"test papkasi juda katta (> {_PYTEST_MAX_FILES} test yoki {_WALK_MAX_ENTRIES} element)")
                     return
                 files += found
             else:
                 files.append(path)
+        self._pytest_config(dirs[0] if dirs else self.ws)
         unique = sorted({os.path.normcase(str(f)): f for f in files}.values())
         self._analyze_files(unique, "test")
 
-    def _conftests_above(self, path: Path) -> list[Path]:
+    def _pytest_config(self, start: Path) -> None:
+        """pytest konfiguratsiyasi (rootdir): addopts/python_files/plugins... → so'raladi."""
+        d = start
+        while True:
+            for name in _PYTEST_CONFIGS:
+                f = d / name
+                if f.is_file():
+                    found, risky = _pytest_ini_risky(f)
+                    if found:
+                        if risky:
+                            self.ask(f"pytest konfiguratsiyasi kod yuklashi mumkin: {f} ({risky})")
+                        return
+            if d.parent == d:
+                return
+            d = d.parent
+
+    def _package_files_above(self, path: Path) -> list[Path]:
+        """Nishondan ish papkasigacha conftest.py va __init__.py (pytest ularni import qiladi)."""
         out, d = [], path if path.is_dir() else path.parent
         while _inside(d, self.ws):
-            if (d / "conftest.py").is_file():
-                out.append(d / "conftest.py")
+            for name in ("conftest.py", "__init__.py"):
+                if (d / name).is_file():
+                    out.append(d / name)
             if _same(d, self.ws) or d.parent == d:
                 break
             d = d.parent
@@ -1012,10 +1149,21 @@ class _Analyzer:
 
     def _collect_tests(self, root: Path) -> list[Path] | None:
         found: list[Path] = []
-        for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [d for d in dirnames if not d.startswith(".") and d.lower() not in _PYTEST_SKIP_DIRS]
+        visited = 0
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            keep = []
+            for d in dirnames:
+                full = os.path.join(dirpath, d)
+                if d.startswith(".") or d.lower() in _PYTEST_SKIP_DIRS or _is_link(full):
+                    continue
+                keep.append(d)
+            dirnames[:] = keep
+            visited += len(dirnames) + len(filenames)
+            if visited > _WALK_MAX_ENTRIES:
+                return None
             for fn in filenames:
-                if fn.endswith(".py") and (fn.startswith("test_") or fn.endswith("_test.py") or fn == "conftest.py"):
+                if fn.endswith(".py") and (fn.startswith("test_") or fn.endswith("_test.py")
+                                           or fn in ("conftest.py", "__init__.py")):
                     found.append(Path(dirpath) / fn)
                     if len(found) > _PYTEST_MAX_FILES:
                         return None
@@ -1045,6 +1193,7 @@ class _Analyzer:
         self.v.add(level, reason)
 
     def _ruff(self, args: list[str], shell: str) -> None:
+        self.exec_after_write("ruff")
         low = [a.lower() for a in args]
         positional: list[str] = []
         i = 0
@@ -1072,6 +1221,7 @@ class _Analyzer:
                     self.ask(f"ruff ish papkasidan tashqaridagi fayllarni oʻzgartiradi: {_show(t)}")
 
     def _git(self, args: list[str]) -> None:
+        self.exec_after_write("git")
         i = 0
         while i < len(args):
             a = args[i]
@@ -1089,16 +1239,49 @@ class _Analyzer:
         for a in args[i + 1:]:
             if a.lower().startswith(_GIT_ARG_RISKY):
                 self.ask(f"git xavfli parametri: {_show(a)}")
+        self._git_repo_check()
+
+    def _git_repo_check(self) -> None:
+        """Repo .git/config va hook'lari: buyruq bajaruvchi sozlama bo'lsa → ask."""
+        if self.cwd is None:
+            self.ask("git: joriy papka nomaʼlum")
+            return
+        d = self.cwd
+        while not (d / ".git").exists():
+            if d.parent == d:
+                return  # repo yo'q — git o'zi xato beradi
+            d = d.parent
+        git = d / ".git"
+        if not git.is_dir():
+            self.ask(f"git papkasi boshqa joyga yoʻnaltirilgan (gitdir): {git}")
+            return
+        for cfg in (git / "config", git / "config.worktree"):
+            if cfg.is_file():
+                try:
+                    risky = _git_config_risky(cfg.read_text(encoding="utf-8", errors="replace"))
+                except OSError:
+                    risky = "oʻqib boʻlmadi"
+                if risky:
+                    self.ask(f"git konfiguratsiyasi buyruq bajarishi mumkin: {risky}")
+        hooks = git / "hooks"
+        try:
+            active = [h.name for h in hooks.iterdir() if h.is_file() and not h.name.endswith(".sample")]
+        except OSError:
+            active = []
+        if active:
+            self.ask(f"git hook'lari mavjud: {', '.join(sorted(active)[:5])}")
 
     # ----- Python -----
 
-    def python(self, code: str) -> None:
+    def python(self, code: str) -> _PyChecker | None:
         try:
             tree = ast.parse(code)
-        except SyntaxError:
+        except (SyntaxError, ValueError):
             self.ask("kodni tahlil qilib boʻlmadi (sintaksis xatosi)")
-            return
-        _PyChecker(self).visit(tree)
+            return None
+        checker = _PyChecker(self)
+        checker.visit(tree)
+        return checker
 
 
 def check_powershell(command: str, cwd: Path, workspace: Path) -> Verdict:
@@ -1130,6 +1313,67 @@ def check_pytest(path: str, args: str, cwd: Path, workspace: Path) -> Verdict:
     return a.v
 
 
+def _in_dotgit(full: Path) -> bool:
+    return any(part.lower() == ".git" for part in full.parts)
+
+
+def _is_link(path: str) -> bool:
+    """Symlink yoki junction/reparse nuqta — pytest papka yurishida kirilmaydi."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return True
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)
+
+
+def _git_config_risky(text: str) -> str | None:
+    section = ""
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line[0] in "#;":
+            continue
+        m = re.match(r'\[\s*([^\]\s"]+)(?:\s+"[^"]*")?\s*\]', line)
+        if m:
+            section = m.group(1).lower()
+            if section in ("include", "includeif"):
+                return f"[{section}]"
+            continue
+        key, _, val = line.partition("=")
+        key, val = key.strip().lower(), val.strip().strip('"')
+        full = f"{section.split('.')[0]}.{key}"
+        if full in _GIT_RISKY_KEYS or key == "textconv" or (section == "filter" and key in ("clean", "smudge",
+                                                                                            "process")):
+            return full
+        if section in ("diff", "merge") and key in ("command", "driver"):
+            return full
+        if section == "pager" or (section == "alias" and val.startswith("!")):
+            return f"{section}.{key}"
+    return None
+
+
+def _pytest_ini_risky(f: Path) -> tuple[bool, str]:
+    """(bu fayl pytest konfiguratsiyasimi, xavfli kalit yoki xato)."""
+    name = f.name.lower()
+    try:
+        if name == "pyproject.toml":
+            data = tomllib.loads(f.read_text(encoding="utf-8"))
+            opts = data.get("tool", {}).get("pytest", {}).get("ini_options")
+            if opts is None:
+                return False, ""
+            keys = {k.lower() for k in opts}
+        else:
+            cp = configparser.ConfigParser(interpolation=None, strict=False)
+            cp.read_string(f.read_text(encoding="utf-8"))
+            section = {"tox.ini": "pytest", "setup.cfg": "tool:pytest"}.get(name, "pytest")
+            if not cp.has_section(section):
+                return name in ("pytest.ini", ".pytest.ini"), ""
+            keys = {k.lower() for k in cp.options(section)}
+    except (OSError, UnicodeDecodeError, ValueError, configparser.Error, tomllib.TOMLDecodeError) as e:
+        return True, f"oʻqib boʻlmadi: {type(e).__name__}"
+    risky = sorted(keys & _PYTEST_RISKY_INI)
+    return True, ", ".join(risky)
+
+
 # ---------- Python ----------
 
 _DELETE_FUNCS = {"os.remove", "os.unlink", "os.rmdir", "os.removedirs", "shutil.rmtree"}
@@ -1150,19 +1394,32 @@ _HANDLED_FUNCS = _DELETE_FUNCS | _SHELL_FUNCS | _COPY_FUNCS | _RENAME_FUNCS | _M
 _NETWORK_MODULES = {"requests", "urllib", "urllib3", "httpx", "socket", "aiohttp", "http", "ftplib"}
 _RISKY_MODULES = {"pty", "multiprocessing", "ctypes", "importlib", "builtins"}
 _WATCHED_MODULES = {"os", "shutil", "subprocess", "ctypes", "winreg", "sys", "builtins", "importlib"}
-_SAFE_MODULE_ATTRS = (
-    "os.path", "os.getcwd", "os.listdir", "os.scandir", "os.walk", "os.environ",
-    "os.getenv", "os.sep", "os.linesep", "os.name", "os.cpu_count", "os.stat", "os.fspath", "os.pathsep",
-    "os.curdir", "os.devnull",
+_SAFE_MODULE_ATTRS = {
+    "os.getcwd", "os.listdir", "os.scandir", "os.walk", "os.environ", "os.environ.get", "os.environ.copy",
+    "os.environ.items", "os.environ.keys", "os.environ.values", "os.getenv", "os.sep", "os.linesep", "os.name",
+    "os.cpu_count", "os.stat", "os.fspath", "os.pathsep", "os.curdir", "os.devnull", "os.path",
     "shutil.copyfileobj", "shutil.which", "shutil.disk_usage", "shutil.get_terminal_size",
-    "sys.exit", "sys.argv", "sys.path", "sys.stdout", "sys.stderr", "sys.stdin", "sys.version",
-    "sys.version_info", "sys.platform", "sys.maxsize", "sys.executable", "sys.getsizeof", "sys.float_info",
+    "sys.exit", "sys.argv", "sys.version", "sys.platform", "sys.maxsize", "sys.executable", "sys.getsizeof",
     "sys.byteorder", "sys.getrecursionlimit", "sys.setrecursionlimit",
     "subprocess.PIPE", "subprocess.DEVNULL", "subprocess.STDOUT", "subprocess.CalledProcessError",
     "subprocess.TimeoutExpired", "subprocess.CompletedProcess",
     "winreg.OpenKey", "winreg.OpenKeyEx", "winreg.QueryValue", "winreg.QueryValueEx", "winreg.EnumKey",
     "winreg.EnumValue", "winreg.CloseKey", "winreg.QueryInfoKey", "winreg.KEY_READ",
-)
+}
+# os.path — faqat oxirgi bo'g'in toza funksiya bo'lsa (os.path.os.system — xavfli)
+_SAFE_OS_PATH = {
+    "join", "exists", "isdir", "isfile", "basename", "dirname", "abspath", "splitext", "getsize", "normpath",
+    "expanduser", "relpath", "isabs", "split", "getmtime", "lexists", "sep",
+}
+_SAFE_PREFIXES_PY = ("sys.stdout", "sys.stderr", "sys.stdin", "sys.version_info", "sys.float_info", "sys.path")
+# boshqa modul orqali qayta eksport qilingan xavfli modullar (glob.os, tempfile._os, nt = os)
+_DANGER_SEGMENTS = {
+    "os": "os", "_os": "os", "nt": "os", "posix": "os", "shutil": "shutil", "_shutil": "shutil",
+    "subprocess": "subprocess", "_subprocess": "subprocess", "sys": "sys", "_sys": "sys", "ctypes": "ctypes",
+    "_ctypes": "ctypes", "winreg": "winreg", "_winreg": "winreg", "importlib": "importlib", "_imp": "importlib",
+    "builtins": "builtins", "__builtin__": "builtins",
+}
+_BACKSTOP_ATTRS = {"system", "popen", "startfile", "kill", "killpg", "putenv"}
 _DANGEROUS_NAMES = {
     "eval", "exec", "compile", "__import__", "getattr", "setattr", "delattr", "vars", "globals", "locals",
     "__builtins__", "breakpoint",
@@ -1172,9 +1429,23 @@ _PATH_CTORS = {"Path", "PurePath", "WindowsPath", "PureWindowsPath"}
 
 
 def _safe_attr(dotted: str) -> bool:
-    return dotted.startswith("winreg.HKEY_") or any(
-        dotted == s or dotted.startswith(s + ".") for s in _SAFE_MODULE_ATTRS
-    )
+    if dotted in _SAFE_MODULE_ATTRS or dotted.startswith("winreg.HKEY_"):
+        return True
+    parts = dotted.split(".")
+    if len(parts) == 3 and parts[:2] == ["os", "path"] and parts[2] in _SAFE_OS_PATH:
+        return True
+    return any(dotted == p or dotted.startswith(p + ".") for p in _SAFE_PREFIXES_PY)
+
+
+def _canon(dotted: str | None) -> str | None:
+    """Zanjirdagi oxirgi xavfli modul bo'g'inidan boshlab: os.path.os.system → os.system, glob.os → os."""
+    if not dotted:
+        return dotted
+    parts = dotted.split(".")
+    for i in range(len(parts) - 1, -1, -1):
+        if parts[i] in _DANGER_SEGMENTS:
+            return ".".join([_DANGER_SEGMENTS[parts[i]], *parts[i + 1:]])
+    return dotted
 
 
 class _PyChecker(ast.NodeVisitor):
@@ -1185,16 +1456,35 @@ class _PyChecker(ast.NodeVisitor):
         self.inner: set[int] = set()  # atribut zanjirining ichki bo'g'inlari
         self.paths: dict[str, str] = {}  # bir marta tayinlangan nom → statik yo'l (p = Path('a'))
         self.single: set[str] = set()  # faqat bir marta tayinlanadigan nomlar
+        self.imports: list[tuple[str, int, list[str]]] = []  # (modul, nisbiy daraja, nomlar)
 
     def visit_Module(self, node):
         counts: dict[str, int] = {}
+
+        def bind(name):
+            if name:
+                counts[name] = counts.get(name, 0) + 1
+
+        # har qanday bog'lash shakli sanaladi: faqat bitta oddiy Assign bo'lsa nom statik yo'l bo'la oladi
         for n in ast.walk(node):
             if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
-                counts[n.id] = counts.get(n.id, 0) + 1
+                bind(n.id)
             elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                counts[n.name] = counts.get(n.name, 0) + 1
+                bind(n.name)
             elif isinstance(n, ast.arg):
-                counts[n.arg] = counts.get(n.arg, 0) + 1
+                bind(n.arg)
+            elif isinstance(n, ast.ExceptHandler):
+                bind(n.name)
+            elif isinstance(n, ast.alias):
+                bind((n.asname or n.name).split(".")[0])
+            elif isinstance(n, (ast.MatchAs, ast.MatchStar)):
+                bind(n.name)
+            elif isinstance(n, ast.MatchMapping):
+                bind(n.rest)
+            elif isinstance(n, (ast.Global, ast.Nonlocal)):
+                for g in n.names:
+                    bind(g)
+                    bind(g)
         self.single = {k for k, v in counts.items() if v == 1}
         self.generic_visit(node)
 
@@ -1218,12 +1508,14 @@ class _PyChecker(ast.NodeVisitor):
 
     def visit_Import(self, node):
         for a in node.names:
+            self.imports.append((a.name, 0, []))
             self.names[(a.asname or a.name).split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
             self._module(a.name)
 
     def visit_ImportFrom(self, node):
         mod = node.module or ""
         self._module(mod)
+        self.imports.append((mod, node.level or 0, [a.name for a in node.names if a.name != "*"]))
         for a in node.names:
             if a.name == "*":
                 if mod.split(".")[0] in _WATCHED_MODULES:
@@ -1231,13 +1523,16 @@ class _PyChecker(ast.NodeVisitor):
                 continue
             self.names[a.asname or a.name] = f"{mod}.{a.name}"
 
-    def _dotted(self, node) -> str | None:
+    def _raw_dotted(self, node) -> str | None:
         if isinstance(node, ast.Name):
             return self.names.get(node.id, node.id)
         if isinstance(node, ast.Attribute):
-            base = self._dotted(node.value)
+            base = self._raw_dotted(node.value)
             return f"{base}.{node.attr}" if base else None
         return None
+
+    def _dotted(self, node) -> str | None:
+        return _canon(self._raw_dotted(node))
 
     # havolalar (chaqirilmagan funksiya ham)
     def _ref(self, node, dotted: str | None) -> None:
@@ -1273,11 +1568,18 @@ class _PyChecker(ast.NodeVisitor):
     def visit_Name(self, node):
         if node.id in _DANGEROUS_NAMES:
             self.ask(f"dinamik kod yoki introspeksiya: {node.id}")
+        if node.id == "pytest_plugins" and isinstance(node.ctx, ast.Store):
+            self.ask("pytest_plugins — qoʻshimcha plaginlar yuklanadi")
         if id(node) in self.inner:
             return
-        dotted = self.names.get(node.id)
+        dotted = _canon(self.names.get(node.id))
         if dotted:
             self._ref(node, dotted)
+
+    def visit_Subscript(self, node):
+        if isinstance(node.ctx, (ast.Store, ast.Del)) and self._dotted(node.value) == "os.environ":
+            self.ask("muhit oʻzgaruvchisini oʻzgartirish (os.environ)")
+        self.generic_visit(node)
 
     # yo'llar
     def _static_path(self, node) -> str | None:
@@ -1319,12 +1621,17 @@ class _PyChecker(ast.NodeVisitor):
             return
         self.a.v.add(*self.a.guarded(path, "oʻchirish"))
 
-    def _mutate(self, node, src: bool = False) -> None:
+    def _mutate(self, node, src: bool = False, mkdir: bool = False) -> None:
         path = self._static_path(node) if node is not None else None
+        if not mkdir:
+            self.a.note_write(path, python=True)
         if path is None:
             self.ask("fayl tizimini oʻzgartirish (yoʻl nomaʼlum)")
             return
-        self.a.mutate(path, src)
+        if mkdir:
+            self.a.v.add(*self.a.creatable(path))
+        else:
+            self.a.mutate(path, src)
 
     def _chdir(self, node) -> None:
         path = self._static_path(node) if node is not None else None
@@ -1351,11 +1658,13 @@ class _PyChecker(ast.NodeVisitor):
         if mode is None:
             return
         if not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)):
+            self.a.note_write(None, python=True)
             self.ask("faylni nomaʼlum rejimda ochish")
             return
         if not any(ch in mode.value for ch in "wax+"):
             return
         path = self._static_path(path_node) if path_node is not None else None
+        self.a.note_write(path, python=True)
         if path is None:
             self.ask("faylga yozish (yoʻl nomaʼlum)")
             return
@@ -1380,7 +1689,7 @@ class _PyChecker(ast.NodeVisitor):
             self._mutate(first, src=True)
             self._mutate(second)
         elif fn in _MKDIR_FUNCS:
-            self._mutate(first)
+            self._mutate(first, mkdir=True)
         elif fn in _DELETE_FUNCS:
             self._delete(first)
         elif isinstance(node.func, ast.Attribute) and node.func.attr in _DELETE_ATTRS:
@@ -1389,13 +1698,17 @@ class _PyChecker(ast.NodeVisitor):
         elif fn == "os.chdir":
             self._chdir(first)
         elif fn in _SHELL_FUNCS:
+            if any(k.arg == "env" for k in node.keywords):
+                self.ask("jarayon oʻzgartirilgan muhit oʻzgaruvchilari bilan (env=)")
             self._shell(first)
         elif fn in ("open", "io.open"):
             self._open(node, first)
         elif attr == "open" and fn is None:
             self._open(node, node.func.value)
         elif attr in _PATH_WRITE_ATTRS:
-            self._mutate(node.func.value)
+            self._mutate(node.func.value, mkdir=attr == "mkdir")
+        elif attr in _BACKSTOP_ATTRS or (attr and re.fullmatch(r"(?:spawn|exec)[lv]p?e?", attr)):
+            self.ask(f"jarayon yoki buyruq usuli: .{attr}()")
         elif attr in _PATH_LINK_ATTRS:
             self.ask(f"havola yaratish (.{attr})")
             self._mutate(node.func.value)

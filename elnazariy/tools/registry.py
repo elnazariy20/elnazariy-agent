@@ -189,10 +189,36 @@ _GUARDED = {"run_command": "command", "run_python": "code", "run_tests": None}
 _FALLBACK_DANGER_PREFIX = "⚠ XAVFLI AMAL: "  # elnazariy.safety yuklanmasa ham ogohlantirish chiqadi
 
 
-def _guard(name: str, kwargs: dict, ctx: ToolContext) -> tuple[str, list[str], str] | None:
+def _dotgit_write(kwargs: dict, ws: Path) -> str | None:
+    """Yozish asbobining nishoni .git ichida bo'lsa (hook/config = kod bajarish) — o'sha yo'l."""
+    for key in ("path", "out_path"):
+        value = kwargs.get(key)
+        if isinstance(value, str) and value.strip():
+            raw = Path(value.strip())
+            full = raw if raw.is_absolute() else ws / raw
+            try:
+                full = full.resolve()
+            except OSError:
+                pass
+            if any(part.lower() == ".git" for part in (*raw.parts, *full.parts)):
+                return value
+    return None
+
+
+def _guard(name: str, kwargs: dict, ctx: ToolContext, risk: str = "read") -> tuple[str, list[str], str] | None:
     """run_command/run_python uchun (daraja, sabablar, ogohlantirish prefiksi); boshqa asboblar uchun None.
     Fail-closed: import yoki tahlil xatosi → "ask", hech qachon jim o'tkazib yuborilmaydi."""
     if name not in _GUARDED:
+        if risk == "write":
+            target = _dotgit_write(kwargs, Path(ctx.workspace))
+            if target is not None:
+                try:
+                    from elnazariy import safety
+
+                    prefix = safety.DANGER_PREFIX
+                except Exception:  # noqa: BLE001
+                    prefix = _FALLBACK_DANGER_PREFIX
+                return "ask", [f"git ichki papkasiga yozish (hook/konfiguratsiya — kod bajarilishi mumkin): {target}"], prefix
         return None
     key = _GUARDED[name]
     if key is not None and not isinstance(kwargs.get(key), str):
@@ -256,7 +282,7 @@ class Registry:
             return ToolResult(False, f"Xato: {e}")
 
         rejected = ToolResult(False, "Foydalanuvchi tomonidan rad etildi. Boshqa yoʻl taklif qil yoki soʻra.")
-        level, reasons, prefix = _guard(name, kwargs, ctx) or ("ok", [], "")
+        level, reasons, prefix = _guard(name, kwargs, ctx, spec.risk) or ("ok", [], "")
         if level == "block":
             return ToolResult(
                 False,

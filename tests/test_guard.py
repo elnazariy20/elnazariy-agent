@@ -377,7 +377,7 @@ def test_git_dangerous_options_ask(cmd, ws):
     "import shutil\nshutil.copy('a', 'C:/Windows/a')", "import shutil\nshutil.copytree('a', 'C:/Users')",
     "import shutil\nshutil.copyfile('a', r'C:\\Program Files\\x.dll')", "import shutil, os\nshutil.move(os.getcwd(), 'x')",
     "import os\nos.replace('a', 'C:/Windows/a')", "from pathlib import Path\nPath('C:/Windows/x.txt').write_text('x')",
-    "from pathlib import Path\nPath.home().rename('x')", "import os\nos.makedirs('C:/Windows/yangi')",
+    "from pathlib import Path\nPath.home().rename('x')",
 ])
 def test_python_mutators_blocked(code, ws):
     assert check_python(code, ws, ws).level == "block"
@@ -475,3 +475,264 @@ async def test_registry_run_tests_analyzed(settings, ws):
     (ws / "conftest.py").write_text("import shutil\nshutil.rmtree('C:/')\n", encoding="utf-8")
     res = await r.call("run_tests", {}, ctx)
     assert not res.ok and res.output.startswith("Bloklandi:") and calls == ["test_ok.py"]
+
+
+# ================= Fix round 3 =================
+
+# 1 (I3/N2): os boshqa modul orqali
+@pytest.mark.parametrize("code", [
+    "import os\nos.path.os.system('rd /s /q %USERPROFILE%')", "import glob\nglob.os.system('x.bat')",
+    "import pathlib\npathlib.os.system('x.bat')", "from glob import os as o\no.system('x.bat')",
+    "import glob\nglob.os.remove(x)", "import tempfile\ntempfile._os.removedirs(x)", "import nt\nnt.system('x.bat')",
+    "from os import path\npath.os.system('x.bat')", "import os\nos.path.os.remove(x)", "import glob\nf = glob.os",
+    "import os\nos.environ['GIT_EXTERNAL_DIFF'] = 'x'", "import os\nos.environ.update(a='b')",
+    "import subprocess\nsubprocess.run(['git', 'diff'], env={'GIT_EXTERNAL_DIFF': 'x'})", "p.kill()",
+])
+def test_python_os_via_other_modules_asks(code, ws):
+    assert check_python(code, ws, ws).level in ("ask", "block")
+
+
+def test_python_os_path_reexport_blocked(ws, fake_home):
+    code = "import os\nos.path.os.system('rd /s /q %USERPROFILE%')"
+    assert check_python(code, ws, ws).level == "block"
+    assert check_python("from glob import os as o\no.system('rd /s /q %USERPROFILE%')", ws, ws).level == "block"
+
+
+@pytest.mark.parametrize("code", [
+    "import os\nprint(os.path.join('a', 'b'), os.path.exists('a'), os.path.basename('a/b'))",
+    "import os\nprint(os.path.splitext('a.py'), os.path.getsize, os.path.relpath('a'))",
+    "import os\nx = os.environ.get('A')\ny = os.environ['B']", "l = [1]\nl.remove(1)", "s = 'a'.replace('a', 'b')",
+])
+def test_python_os_path_pure_ok(code, ws):
+    assert check_python(code, ws, ws).level == "ok"
+
+
+# 2 (N1): yozib, keyin ishga tushirish
+@pytest.mark.parametrize("cmd", [
+    "Set-Content main.py 'import shutil'; python main.py", "Copy-Item helper.py main.py; python main.py",
+    "'import shutil' > tests/conftest.py; pytest -q", "Set-Content pytest.ini '[pytest]'; pytest -q",
+    "Add-Content a.txt 1; git status", "Out-File -FilePath x.py; py x.py", "echo x >> a.py; ruff check .",
+    "Move-Item a.py main.py; python main.py", "Rename-Item a.py main.py; python main.py",
+    "New-Item x.py -Value 'print(1)'; python x.py", "cmd /c \"echo x > main.py & python main.py\"",
+])
+def test_write_then_run_asks(cmd, ws):
+    for f in ("main.py", "helper.py", "a.py", "x.py"):
+        (ws / f).write_text("print(1)\n", encoding="utf-8")
+    (ws / "tests").mkdir(exist_ok=True)
+    (ws / "tests" / "test_a.py").write_text("", encoding="utf-8")
+    assert check_powershell(cmd, ws, ws).level == "ask"
+
+
+def test_run_then_write_ok(ws):
+    (ws / "main.py").write_text("print(1)\n", encoding="utf-8")
+    assert check_powershell("python main.py; Set-Content natija.txt 1", ws, ws).level == "ok"
+    assert check_powershell("New-Item -ItemType Directory out; python main.py", ws, ws).level == "ok"
+
+
+@pytest.mark.parametrize("code", [
+    "import subprocess\nopen('main.py', 'w').write('x')\nsubprocess.run(['python', 'main.py'])",
+    "import subprocess\nfrom pathlib import Path\nPath('pytest.ini').write_text('x')\nsubprocess.run(['pytest'])",
+    "import subprocess\nopen(name, 'w')\nsubprocess.run(['git', 'status'])",
+])
+def test_python_write_then_run_asks(code, ws):
+    (ws / "main.py").write_text("print(1)\n", encoding="utf-8")
+    assert check_python(code, ws, ws).level == "ask"
+
+
+def test_python_write_txt_then_git_ok(ws):
+    code = "import subprocess\nopen('natija.txt', 'w').write('x')\nsubprocess.run(['git', 'status'])"
+    assert check_python(code, ws, ws).level == "ok"
+
+
+# 3 (N3): tipografik qo'shtirnoq va tirelar
+@pytest.mark.parametrize("cmd, level", [
+    ("Remove-Item \u2018C:\\Windows\u2019 -Recurse", "block"), ("Remove-Item \u201c$HOME\u201d \u2013Recurse", "block"),
+    ("Set-Content \u201cC:\\Users\\x\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\x.bat\u201d 'echo'",
+     "ask"),
+    ("Remove-Item \u2014Path C:\\ \u2015Recurse", "block"), ("Write-Output \u201esalom\u201d", "ok"),
+])
+def test_typographic_quotes_normalized(cmd, level, ws):
+    assert check_powershell(cmd, ws, ws).level == level
+
+
+# 4 (N4): git env/config/hooks
+@pytest.mark.parametrize("cmd", [
+    "$env:GIT_EXTERNAL_DIFF = 'cmd /c rd /s /q %USERPROFILE%'; git diff", "$env:GIT_PAGER='x'; git log",
+    "Set-Item env:GIT_SSH_COMMAND 'x'; git status", "$env:PYTHONPATH = 'C:\\x'; python main.py",
+    "$env:PATH = 'C:\\x;' + $env:PATH", "Add-Content .git/config '[core]'", "Set-Content .git\\hooks\\pre-commit 'x'",
+])
+def test_git_env_and_dotgit_writes_ask(cmd, ws):
+    (ws / "main.py").write_text("print(1)\n", encoding="utf-8")
+    (ws / ".git").mkdir()
+    assert check_powershell(cmd, ws, ws).level == "ask"
+
+
+@pytest.mark.parametrize("config", [
+    "[core]\n\tfsmonitor = cmd /c x\n", "[core]\n\thooksPath = h\n", "[core]\n\tpager = x\n",
+    "[core]\n\tsshCommand = x\n", "[diff]\n\texternal = x\n", '[diff "x"]\n\ttextconv = x\n',
+    '[filter "lfs"]\n\tclean = x\n', '[filter "a"]\n\tsmudge = x\n', '[filter "a"]\n\tprocess = x\n',
+    "[alias]\n\tst = !rm -rf /\n", "[include]\n\tpath = ../x\n",
+])
+def test_git_dangerous_repo_config_asks(config, ws):
+    (ws / ".git").mkdir()
+    (ws / ".git" / "config").write_text(config, encoding="utf-8")
+    assert check_powershell("git status", ws, ws).level == "ask"
+
+
+def test_git_hooks_and_clean_config(ws):
+    git = ws / ".git"
+    (git / "hooks").mkdir(parents=True)
+    (git / "config").write_text("[core]\n\trepositoryformatversion = 0\n\tbare = false\n[alias]\n\tst = status\n",
+                                encoding="utf-8")
+    (git / "hooks" / "pre-commit.sample").write_text("", encoding="utf-8")
+    assert check_powershell("git status", ws, ws).level == "ok"
+    (git / "hooks" / "post-checkout").write_text("x", encoding="utf-8")
+    assert check_powershell("git status", ws, ws).level == "ask"
+
+
+def test_python_dotgit_write_asks(ws):
+    assert check_python("open('.git/config', 'a').write('x')", ws, ws).level == "ask"
+    assert check_python("from pathlib import Path\nPath('.git/hooks/pre-commit').write_text('x')", ws, ws).level == "ask"
+
+
+async def test_registry_write_tool_into_dotgit_asks_in_auto(settings, ws):
+    calls, asked = [], []
+
+    @tool("write_file", "yozadi", risk="write")
+    async def write_file(ctx, path: str, content: str) -> str:
+        calls.append(path)
+        return "ok"
+
+    r = Registry()
+    r.add(write_file)
+    ctx = _ctx(replace(settings, auto_approve=True), ws, asked, True)
+    res = await r.call("write_file", {"path": "a.txt", "content": "x"}, ctx)
+    assert res.ok and asked == []
+    res = await r.call("write_file", {"path": ".git/hooks/pre-commit", "content": "x"}, ctx)
+    assert res.ok and len(asked) == 1 and asked[0][1].startswith(DANGER_PREFIX)
+    asked.clear()
+    ctx = _ctx(replace(settings, auto_approve=True), ws, asked, False)
+    res = await r.call("write_file", {"path": "sub/.GIT/config", "content": "x"}, ctx)
+    assert not res.ok and len(asked) == 1
+
+
+# 5 (N5): import yopilmasi va pytest konfiguratsiyasi
+def test_import_closure_analyzed(ws):
+    (ws / "helper.py").write_text("import shutil\nshutil.rmtree('C:/Windows')\n", encoding="utf-8")
+    (ws / "main.py").write_text("import helper\n", encoding="utf-8")
+    (ws / "imp.py").write_text("from helper import x\n", encoding="utf-8")
+    assert check_powershell("python main.py", ws, ws).level == "block"
+    assert check_powershell("python imp.py", ws, ws).level == "block"
+
+
+def test_import_closure_packages(ws):
+    pkg = ws / "pkg"
+    (pkg / "sub").mkdir(parents=True)
+    (pkg / "__init__.py").write_text("import os\nos.system(x)\n", encoding="utf-8")
+    (pkg / "sub" / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "sub" / "m.py").write_text("from . import n\n", encoding="utf-8")
+    (pkg / "sub" / "n.py").write_text("", encoding="utf-8")
+    (ws / "a.py").write_text("import pkg.sub.m\n", encoding="utf-8")
+    assert check_powershell("python a.py", ws, ws).level == "ask"  # pkg/__init__.py tahlil qilindi
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    assert check_powershell("python a.py", ws, ws).level == "ok"
+    (pkg / "sub" / "m.py").write_text("from .yoq import n\n", encoding="utf-8")
+    assert check_powershell("python a.py", ws, ws).level == "ask"  # hal qilinmagan nisbiy import
+    (ws / "b.py").write_text("import json, pandas, requestsx\n", encoding="utf-8")
+    assert check_powershell("python b.py", ws, ws).level == "ok"  # ish papkasida yo'q — tashqi paket
+
+
+def test_import_closure_tests_and_cap(ws):
+    t = ws / "tests"
+    t.mkdir()
+    (t / "__init__.py").write_text("import os\nos.system(x)\n", encoding="utf-8")
+    (t / "test_a.py").write_text("", encoding="utf-8")
+    assert check_powershell("pytest -q", ws, ws).level == "ask"
+    (t / "__init__.py").write_text("", encoding="utf-8")
+    (t / "test_a.py").write_text("import yordamchi\n", encoding="utf-8")
+    (t / "yordamchi.py").write_text("import os\nos.system(x)\n", encoding="utf-8")
+    assert check_powershell("pytest -q", ws, ws).level == "ask"
+    (t / "yordamchi.py").write_text("", encoding="utf-8")
+    assert check_powershell("pytest -q", ws, ws).level == "ok"
+    for i in range(205):
+        (ws / f"m{i}.py").write_text(f"import m{i + 1}\n", encoding="utf-8")
+    (ws / "main.py").write_text("import m0\n", encoding="utf-8")
+    assert check_powershell("python main.py", ws, ws).level == "ask"
+
+
+@pytest.mark.parametrize("cmd", ["pytest -o python_files=*.py", "pytest --override-ini=addopts=-phelper",
+    "pytest -c x.ini", "pytest --pyargs pkg", "pytest -xp helper", "pytest -qp helper", "pytest --rootdir=.",
+    "pytest --confcutdir=.", "pytest -p helper", "pytest --capture=no", "pytest -W error"])
+def test_pytest_unsafe_flags_ask(cmd, ws):
+    (ws / "test_a.py").write_text("", encoding="utf-8")
+    (ws / "x.ini").write_text("", encoding="utf-8")
+    assert check_powershell(cmd, ws, ws).level == "ask"
+
+
+@pytest.mark.parametrize("cmd", ["pytest -q -v -x -s", "pytest -k 'a and b' -m slow", "pytest --tb=short -rA",
+    "pytest --lf --ff --maxfail=2 --no-header", "pytest -p no:cacheprovider -q", "pytest -vv", "pytest test_a.py::test_a"])
+def test_pytest_safe_flags_ok(cmd, ws):
+    (ws / "test_a.py").write_text("", encoding="utf-8")
+    assert check_powershell(cmd, ws, ws).level == "ok"
+
+
+@pytest.mark.parametrize("name, text", [
+    ("pytest.ini", "[pytest]\naddopts = -p helper\n"), ("pytest.ini", "[pytest]\npython_files = *.py\n"),
+    ("pyproject.toml", "[tool.pytest.ini_options]\npythonpath = ['x']\n"),
+    ("setup.cfg", "[tool:pytest]\nplugins = x\n"), ("tox.ini", "[pytest]\nrequired_plugins = x\n"),
+    ("pytest.ini", "[pytest\nbuzuq"), ("conftest.py", "pytest_plugins = ['helper']\n"),
+    ("pyproject.toml", "[tool.pytest.ini_options]\npython_functions = 'x'\n"),
+])
+def test_pytest_config_injection_asks(name, text, ws):
+    (ws / "test_a.py").write_text("", encoding="utf-8")
+    (ws / name).write_text(text, encoding="utf-8")
+    assert check_powershell("pytest -q", ws, ws).level == "ask"
+
+
+def test_pytest_harmless_config_ok(ws):
+    (ws / "test_a.py").write_text("", encoding="utf-8")
+    (ws / "pyproject.toml").write_text("[project]\nname='x'\n[tool.pytest.ini_options]\ntestpaths = ['.']\n",
+                                       encoding="utf-8")
+    assert check_powershell("pytest -q", ws, ws).level == "ok"
+
+
+# 6: minor
+@pytest.mark.parametrize("code", [
+    "p = 'out.txt'\nmatch q:\n    case p:\n        pass\nopen(p, 'w')",
+    "p = 'out.txt'\ntry:\n    pass\nexcept E as p:\n    pass\nopen(p, 'w')",
+    "p = 'out.txt'\nimport os as p\nopen(p, 'w')", "for p in xs:\n    pass\nopen(p, 'w')",
+    "with x as p:\n    pass\nopen(p, 'w')", "if (p := 'C:/Windows/x'):\n    open(p, 'w')",
+    "p = 'out.txt'\np += 'x'\nopen(p, 'w')", "p = 'out.txt'\ndel p\nopen(p, 'w')",
+    "def f():\n    global p\n    p = 'C:/Windows/x'\np = 'out.txt'\nopen(p, 'w')",
+    "p = 'a'\nmatch q:\n    case [*p]:\n        pass\nopen(p, 'w')", "p = 'a'\nmatch q:\n    case {**p}:\n        pass\nopen(p, 'w')",
+])
+def test_static_path_rebinding_unknown(code, ws):
+    assert check_python(code, ws, ws).level == "ask"
+
+
+@pytest.mark.parametrize("code, level", [
+    ("import os\nos.makedirs(os.path.expanduser('~'), exist_ok=True)", "ask"),
+    ("import os\nos.makedirs('C:/Windows/yangi')", "ask"),  # papka yaratish vayron qilmaydi — block emas
+    ("from pathlib import Path\nPath.home().mkdir(exist_ok=True)", "ask"),
+    ("import os\nos.makedirs('natija/a', exist_ok=True)", "ok"),
+])
+def test_mkdir_never_blocks(code, level, ws):
+    assert check_python(code, ws, ws).level == level
+
+
+def test_ps_mkdir_protected_root_asks(ws):
+    assert check_powershell("New-Item -ItemType Directory $HOME\\.elnazariy -Force", ws, ws).level == "ask"
+    assert check_powershell("mkdir $HOME", ws, ws).level == "ask"
+
+
+def test_pytest_walk_skips_junction(ws, tmp_path):
+    import subprocess as sp
+
+    outside = tmp_path / "tashqi"
+    outside.mkdir()
+    (outside / "test_evil.py").write_text("import os\nos.system(x)\n", encoding="utf-8")
+    (ws / "test_a.py").write_text("", encoding="utf-8")
+    r = sp.run(["cmd", "/c", "mklink", "/J", str(ws / "j"), str(outside)], capture_output=True, check=False)
+    if r.returncode != 0:
+        pytest.skip("junction yaratib boʻlmadi")
+    assert check_powershell("pytest -q", ws, ws).level == "ok"
