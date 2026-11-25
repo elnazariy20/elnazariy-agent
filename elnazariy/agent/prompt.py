@@ -81,9 +81,14 @@ def build_static_prompt(skills: list) -> str:
     return "\n\n".join(parts)
 
 
+WEEKDAYS = ["dushanba", "seshanba", "chorshanba", "payshanba", "juma", "shanba", "yakshanba"]
+
+
 def build_context(settings: Settings, workspace: Path) -> str:
     """O'zgaruvchan kontekst (ikkinchi system xabari): sana, ish papkasi, xotira, loyiha yo'riqnomasi."""
-    parts = [f"Bugun: {dt.date.today().isoformat()}. Ish papkasi: {workspace}\n"
+    today = dt.date.today()
+    # hafta kuni aniq beriladi — model o'zi hisoblasa adashardi (audit: chorshanbani "shanba" dedi)
+    parts = [f"Bugun: {today.isoformat()} ({WEEKDAYS[today.weekday()]}). Ish papkasi: {workspace}\n"
              f"Ish stoli: {desktop_dir()} (foydalanuvchi «ish stolida» desa)"]
     memory = _read_cut(settings.home / "memory.md")
     if memory:

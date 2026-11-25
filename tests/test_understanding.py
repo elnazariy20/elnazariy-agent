@@ -67,6 +67,9 @@ def jadval_yoz(ctx, n: int) -> ToolResult:
     ("10 ta xodimning maosh jadvalini tuz", 10, False),
     ("2026 yil uchun 12 oylik jadval tuz", 11, False),  # bir nechta son — noaniq, aralashmaymiz
     ("xodimlar jadvalini tuz", 9, False),
+    # audit: "yana 3 ta qo'sh" — jami 8 bo'ladi; eslatma modelni asl 5 qatorni o'chirishga undagan edi
+    ("unga yana 3 ta mahsulot qoʻsh", 8, False),
+    ("jadvalga 3 ta qator qoʻshib ber", 8, False),
 ])
 async def test_requested_count_mismatch_is_flagged(settings, tmp_path, request_text, written, warned):
     r = _registry()
@@ -271,3 +274,18 @@ def test_misconfigured_desktop_does_not_widen_sandbox(tmp_path, monkeypatch, bad
     ws.mkdir()
     with pytest.raises(PermissionError):
         resolve_path(str(home / "boshqa.txt"), ws, write=True)
+
+
+def test_context_states_weekday_in_uzbek(settings, tmp_path, monkeypatch):
+    # audit: "bugun qaysi kun" — model 2026-11-25 (chorshanba) ni "shanba" dedi
+    import datetime as real_dt
+
+    from elnazariy.agent import prompt as prompt_mod
+
+    class D(real_dt.date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 11, 25)
+
+    monkeypatch.setattr(prompt_mod.dt, "date", D)
+    assert "2026-11-25 (chorshanba)" in build_context(settings, tmp_path)

@@ -63,8 +63,16 @@ COUNT_MISMATCH = ("\n\n[Diqqat: foydalanuvchi {want} ta soʻragan, siz {got} ta 
 _COUNT = re.compile(r"(?<![\d.,:/-])(\d{1,4})(?![\d.,:/-])\s*(?:ta\b|nafar\b)?")
 
 
+_ADDING = re.compile(r"\b(yana|qo[ʻ'‘’`]?sh|ko[ʻ'‘’`]?paytir|oxiriga|davom)", re.IGNORECASE)
+
+
 def requested_count(text: str) -> int | None:
-    """So'rovdagi yagona son (2..1000) — masalan "10 ta xodim". Bir nechta son bo'lsa — noaniq, None."""
+    """So'rovdagi yagona son (2..1000) — masalan "10 ta xodim". Bir nechta son bo'lsa — noaniq, None.
+
+    Qo'shish so'rovida ("yana 3 ta qo'sh") son jami qatorlar emas — tekshirilmaydi. Audit: eslatma modelni
+    asl 5 qatorni o'chirib, faqat 3 tasini qoldirishga undagan (ma'lumot yo'qolgan)."""
+    if _ADDING.search(text):
+        return None
     nums = {int(m.group(1)) for m in _COUNT.finditer(text)}
     if len(nums) != 1:
         return None
