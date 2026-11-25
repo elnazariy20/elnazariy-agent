@@ -15,28 +15,45 @@ from elnazariy.tools.registry import ToolResult, tool
 GIT_TIMEOUT = 60
 DIFF_CUT = 7000
 
-# Repo (.git/config) orqali buyruq bajartiradigan sozlamalar. Begona repo bularni qo'yib, "faqat o'qish"
-# git_status paytida ruxsatsiz buyruq bajartirishi mumkin edi (sinovda tasdiqlangan) — shuning uchun bloklanadi.
-DANGEROUS_KEY = re.compile(
-    r"^(core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy|alternaterefscommand)"
-    r"|filter\..+\.(clean|smudge|process)|diff\..+\.(textconv|command)|merge\..+\.driver"
-    r"|alias\..+|credential\..*helper|gpg\.program|gpg\..+\.program|sequence\.editor"
-    r"|uploadpack\..+|receivepack\..+|include\.path|includeif\..+\.path)$",
+# Begona repo .git/config orqali git status paytida ham buyruq bajartirishi mumkin (fsmonitor, filter,
+# gpg.ssh.defaultKeyCommand…) — sinovda tasdiqlangan. Taqiqlar ro'yxati hech qachon to'liq bo'lmaydi, shuning
+# uchun RUXSAT ro'yxati: repo'ning o'z sozlamasida faqat shu kalitlar bo'lishi mumkin, boshqasi — blok.
+SAFE_LOCAL_KEY = re.compile(
+    r"^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|symlinks|ignorecase|autocrlf|eol|"
+    r"precomposeunicode|longpaths|quotepath|safecrlf|checkstat|trustctime)"
+    r"|user\.(name|email|signingkey)|init\.defaultbranch|pull\.(rebase|ff)|push\.(default|autosetupremote)"
+    r"|remote\.[^.]+\.(url|pushurl|fetch|tagopt|prune)|branch\.[^.]+\.(remote|merge|rebase|pushremote)"
+    r"|extensions\.(objectformat|worktreeconfig)|color\..+|i18n\..+|gui\..+|lfs\.repositoryformatversion)$",
     re.IGNORECASE,
 )
-_NO_HOOKS = Path(tempfile.gettempdir()) / "elnazariy_no_hooks"
-# Har chaqiruvda majburan: fsmonitor, hook'lar, pager va tashqi diff o'chiq (buyruq qatoridagi -c eng ustun)
-_SAFE = ["-c", "core.quotepath=false", "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={_NO_HOOKS}",
-         "-c", "core.pager=cat", "-c", "diff.external="]
+
+
+def _safe_flags() -> list[str]:
+    """Har chaqiruvda majburan (buyruq qatoridagi -c eng ustun): fsmonitor, hook'lar, pager, tashqi diff,
+    imzolash (gpg/ssh dasturlari) o'chiq."""
+    return ["-c", "core.quotepath=false", "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={no_hooks_dir()}",
+            "-c", "core.pager=cat", "-c", "diff.external=", "-c", "commit.gpgSign=false", "-c", "tag.gpgSign=false",
+            "-c", "log.showSignature=false", "-c", "gpg.program=false", "-c", "gpg.ssh.program=false",
+            "-c", "gpg.ssh.defaultKeyCommand=", "-c", "gpg.x509.program=false"]
+
+
+_hooks_dir: Path | None = None
+
+
+def no_hooks_dir() -> Path:
+    """Shaxsiy bo'sh papka (mkdtemp — nomi oldindan ma'lum emas, boshqa dastur unga hook qo'ya olmaydi)."""
+    global _hooks_dir
+    if _hooks_dir is None or not _hooks_dir.is_dir():
+        _hooks_dir = Path(tempfile.mkdtemp(prefix="eln_nohooks_"))
+    return _hooks_dir
 
 
 def _git(ws, *args: str) -> tuple[int, str]:
-    _NO_HOOKS.mkdir(exist_ok=True)
     # GIT_CONFIG_NOSYSTEM qo'yilmaydi: Windows Git tizim sozlamasidagi core.autocrlf o'chib, har fayl "o'zgargan"
     # bo'lib ko'rinardi (sinovda topildi). Tizim sozlamasini begona repo o'zgartira olmaydi — xavf yo'q.
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
-        r = subprocess.run(["git", *_SAFE, *args], cwd=str(ws), capture_output=True, env=env,
+        r = subprocess.run(["git", *_safe_flags(), *args], cwd=str(ws), capture_output=True, env=env,
                            timeout=GIT_TIMEOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except FileNotFoundError:
         return 127, "git oʻrnatilmagan (https://git-scm.com)"
@@ -48,11 +65,13 @@ def _git(ws, *args: str) -> tuple[int, str]:
 
 def _dangerous_keys(ws) -> list[str]:
     code, out = _git(ws, "config", "--list", "--name-only", "--show-scope")
+    if code != 0:  # o'qib bo'lmasa — xavfsiz deb hisoblamaymiz (fail closed)
+        return ["(sozlamalarni oʻqib boʻlmadi)"]
     bad = []
     for line in out.splitlines():
         scope, _, key = line.partition("\t")
         # faqat repo'ning o'z fayllari; "command" — bizning xavfsiz -c bayroqlarimiz
-        if scope in ("local", "worktree") and DANGEROUS_KEY.match(key.strip()):
+        if scope in ("local", "worktree") and not SAFE_LOCAL_KEY.match(key.strip()):
             bad.append(key.strip())
     return bad
 

@@ -122,6 +122,40 @@ async def test_other_command_config_keys_blocked(call, repo, key, value):
     assert not r.ok and "xavfsizlik" in r.output.lower()
 
 
+@pytest.mark.parametrize("key", ["gpg.ssh.defaultKeyCommand", "yangi.narsa.command", "foo.program",
+                                 "credential.helper", "merge.x.driver", "core.editor"])
+async def test_any_command_like_local_key_blocked(call, repo, key):
+    git(repo, "config", key, "cmd /c echo x")
+    r = await call(repo)("git_log")
+    assert not r.ok and "xavfsizlik" in r.output.lower()
+
+
+async def test_config_read_failure_fails_closed(call, repo, monkeypatch):
+    real = gittools._git
+
+    def fake(ws, *args):
+        if args[:1] == ("config",):
+            return 1, "fatal: o'qib bo'lmadi"
+        return real(ws, *args)
+
+    monkeypatch.setattr(gittools, "_git", fake)
+    r = await call(repo)("git_status")
+    assert not r.ok and "xavfsizlik" in r.output.lower()
+
+
+def test_hooks_dir_is_private_and_empty():
+    d = gittools.no_hooks_dir()
+    assert d.is_dir() and list(d.iterdir()) == []
+    assert d.name != "elnazariy_no_hooks"  # oldindan ma'lum nom emas (mkdtemp)
+    assert gittools.no_hooks_dir() == d
+
+
+def test_signing_forced_off():
+    joined = " ".join(gittools._safe_flags()).lower()  # git kalitlari registrga befarq
+    for flag in ("commit.gpgsign=false", "tag.gpgsign=false", "log.showsignature=false"):
+        assert flag in joined
+
+
 async def test_commit_does_not_run_repo_hooks(call, repo):
     hook = repo / ".git" / "hooks" / "pre-commit"
     hook.write_text("#!/bin/sh\necho HOOK > hook_ishladi.txt\n", encoding="utf-8")
