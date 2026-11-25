@@ -24,9 +24,27 @@ def build(port: int | None = None, on_shutdown=None):
     registry = build_registry(settings)
     store = SessionStore(settings.home / "elnazariy.db")
     mcp = McpManager(settings.home / "mcp.json", registry)
+    warmup = make_warmup(settings, registry)
+    voice, tts = build_voice(settings, warmup)
     app = create_app(settings, store, default_agent_factory(settings, registry), registry=registry, mcp=mcp,
-                     warmup=make_warmup(settings, registry), on_shutdown=on_shutdown)
+                     warmup=warmup, on_shutdown=on_shutdown, voice=voice, tts=tts)
     return settings, app
+
+
+def build_voice(settings, warmup):
+    """Mikrofon (STT) va ovozli javob (TTS). Og'ir kutubxonalar faqat ishlatilganda yuklanadi."""
+    from elnazariy.config import voice_dir
+    from elnazariy.voice.llm_switch import OllamaSwitch
+    from elnazariy.voice.manager import VoiceManager
+    from elnazariy.voice.recorder import MicRecorder
+    from elnazariy.voice.stt import WhisperSTT
+    from elnazariy.voice.tts import SileroTTS
+
+    base = voice_dir(settings)
+    stt = WhisperSTT(base / settings.stt_model, settings.stt_device)
+    voice = VoiceManager(OllamaSwitch(settings, warmup), stt, MicRecorder())
+    tts = SileroTTS(base / settings.tts_model, settings.tts_speaker)
+    return voice, tts
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -6,7 +6,8 @@ import { type Attachment, Composer } from "./components/Composer";
 import { Dialog, type DialogRequest } from "./components/Dialog";
 import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
-import type { GlobalEvent, ServerEvent, Session } from "./types";
+import type { GlobalEvent, ServerEvent, Session, SkillInfo } from "./types";
+import { useMic, useSpeaker } from "./voice";
 
 const byRecent = (a: Session, b: Session) => b.updated_at - a.updated_at;
 
@@ -23,6 +24,20 @@ export function App() {
   const wsRef = useRef<WebSocket | null>(null);
   const currentRef = useRef<Session | null>(null);
   currentRef.current = current;
+  const [skills, setSkills] = useState<SkillInfo[]>([]);
+  const [inject, setInject] = useState<{ text: string; n: number } | null>(null);
+  // Ovozli suhbat rejimi: gapirilgan matn o'zi yuboriladi va javob ovozda o'qiladi
+  const [voiceMode, setVoiceMode] = useState(() => localStorage.getItem("elnazariy.voiceMode") === "1");
+  useEffect(() => { localStorage.setItem("elnazariy.voiceMode", voiceMode ? "1" : "0"); }, [voiceMode]);
+  const showError = (message: string) => dispatch({ type: "error", message });
+  const voiceModeRef = useRef(voiceMode);
+  voiceModeRef.current = voiceMode;
+  const sendRef = useRef<(t: string) => void>(() => {});
+  const { mic, toggle: toggleMic, cancel: cancelMic } = useMic(
+    (text) => (voiceModeRef.current ? sendRef.current(text) : setInject((p) => ({ text, n: (p?.n ?? 0) + 1 }))),
+    showError,
+  );
+  const speaker = useSpeaker(showError);
 
   const ask = (title: string, text?: string, value: string | null = "") =>
     new Promise<string | boolean | null>((resolve) => setDialog({ title, text, value, resolve }));
@@ -92,6 +107,7 @@ export function App() {
     (async () => {
       const h = await api<{ home: string }>("/health").catch(() => ({ home: "" }));
       setHome(h.home);
+      api<SkillInfo[]>("/api/skills").then(setSkills).catch(() => {});
       const list = await api<Session[]>("/api/sessions").catch(() => []);
       setSessions(list.sort(byRecent));
       const want = new URLSearchParams(location.search).get("s");
@@ -150,6 +166,27 @@ export function App() {
       return;
     }
     send({ type: "user", text, files });
+  };
+
+  sendRef.current = sendText;
+
+  // ovozli rejimda: javob tugagach oxirgi javob ovozda o'qiladi
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !chat.busy && voiceModeRef.current && mic.ttsAvailable) {
+      const last = [...chat.items].reverse().find((i) => i.kind === "assistant");
+      if (last && last.kind === "assistant" && last.text.trim()) speaker.speak(String(last.key), last.text);
+    }
+    wasBusy.current = chat.busy;
+  }, [chat.busy]);
+
+  const runCommand = (name: string) => {
+    if (name === "yangi") newSession();
+    else if (name === "papka") (current ? changeWorkspace() : openFolder());
+    else if (name === "avto") { if (current) send({ type: "command", name: "avto", arg: !chat.auto }); }
+    else if (name === "mikrofon") toggleMic();
+    else if (name === "ovozli") setVoiceMode((v) => !v);
+    else if (name === "sozlamalar") setSettingsOpen(true);
   };
 
   const addFiles = async (list: File[]) => {
@@ -221,6 +258,10 @@ export function App() {
           </button>
           <span className="spacer" />
           <span className="pill">{chat.model || "model"}</span>
+          <label className="switch" title={mic.ttsAvailable ? "Ovozli suhbat: gapirganingiz oʻzi yuboriladi, javob ovozda oʻqiladi" : "Ovozli javob moduli oʻrnatilmagan"}>
+            <input type="checkbox" checked={voiceMode} onChange={(e) => setVoiceMode(e.target.checked)} />
+            <span>🗣 Ovozli</span>
+          </label>
           <label className="switch" title="Ruxsat soʻramasdan bajarish (shu suhbatda)">
             <input type="checkbox" checked={chat.auto} disabled={!current}
               onChange={(e) => send({ type: "command", name: "avto", arg: e.target.checked })} />
@@ -233,6 +274,7 @@ export function App() {
             items={chat.items}
             onDecide={(id, allow) => { send({ type: "approve", id, allow }); dispatch({ type: "local_decided", id, allow }); }}
             onOpenFile={openFile}
+            speaker={{ available: mic.ttsAvailable, playing: speaker.playing, loading: speaker.loading, speak: speaker.speak }}
           />
         ) : (
           <section id="chat">
@@ -259,6 +301,12 @@ export function App() {
           onPickFiles={addFiles}
           onRemoveAttachment={(path) => setAttachments((prev) => prev.filter((a) => a.path !== path))}
           focusKey={current?.id}
+          skills={skills}
+          onCommand={runCommand}
+          mic={mic}
+          onMic={() => { speaker.stop(); toggleMic(); }}
+          onMicCancel={cancelMic}
+          inject={inject}
         />
       </main>
 

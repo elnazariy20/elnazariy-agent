@@ -32,6 +32,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "respx>=0.21"]
+# Ovoz (mikrofon + ovozli javob). torch CPU varianti: --index-url https://download.pytorch.org/whl/cpu
+voice = ["faster-whisper>=1.1", "sounddevice>=0.5", "torch>=2.4", "nvidia-cublas-cu12", "nvidia-cudnn-cu12>=9,<10"]
 
 [project.scripts]
 elnazariy = "elnazariy.launcher:main"

@@ -155,3 +155,26 @@ button.attach { font-size: 18px; padding: 6px 8px; }
 #composer textarea:focus { border-color: var(--accent); }
 .tab table { margin-top: 10px; }
 .md .hljs { background: transparent; }
+/* ---------- ovoz: mikrofon, ovozli javob ---------- */
+button.mic { font-size: 18px; padding: 6px 8px; position: relative; }
+button.mic.listening { background: var(--danger, #d33b3b); color: #fff; border-radius: 50%;
+  box-shadow: 0 0 0 calc(2px + var(--lvl, 0) * 10px) rgba(211, 59, 59, .35); transition: box-shadow .12s; }
+#status.voice { display: flex; align-items: center; gap: 10px; }
+#status .rec { width: 10px; height: 10px; border-radius: 50%; background: #d33b3b; animation: recblink 1s infinite; }
+@keyframes recblink { 50% { opacity: .3; } }
+#status .meter { width: 120px; height: 6px; border-radius: 3px; background: var(--border, #ccc); overflow: hidden; }
+#status .meter span { display: block; height: 100%; background: #1f9d55; transition: width .1s; }
+.msg.assistant { position: relative; }
+button.speak { font-size: 13px; padding: 2px 6px; opacity: .55; margin-top: 2px; }
+button.speak:hover { opacity: 1; }
+
+/* ---------- "/" menyusi ---------- */
+#composer .row { position: relative; }
+.slash-menu { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); max-height: 300px; overflow-y: auto;
+  background: var(--panel); border: 1px solid var(--border, #444); border-radius: 10px; padding: 4px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .25); z-index: 30; }
+.slash-item { display: flex; gap: 12px; align-items: baseline; padding: 7px 10px; border-radius: 7px; cursor: pointer; }
+.slash-item.on { background: var(--accent-soft, rgba(80, 130, 255, .15)); }
+.slash-name { font-family: ui-monospace, Consolas, monospace; font-weight: 600; min-width: 150px; color: var(--accent, #5b8dff); }
+.slash-desc { flex: 1; opacity: .8; font-size: 13px; }
+.slash-kind { font-size: 11px; opacity: .55; }

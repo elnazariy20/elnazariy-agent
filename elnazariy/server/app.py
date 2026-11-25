@@ -20,7 +20,7 @@ from elnazariy import __version__
 from elnazariy.agent.events import ApprovalRequest, Done, Error
 from elnazariy.config import Settings
 from elnazariy.runtime import build_registry
-from elnazariy.skills import all_skills
+from elnazariy.skills import all_skills, expand_skill_command
 from elnazariy.store import SessionStore
 
 STATIC = Path(__file__).parent / "static"
@@ -179,7 +179,7 @@ class Hub:
         if accepted:
             echo["files"] = accepted
         await self.broadcast(rt, echo)
-        model_text = text
+        model_text = expand_skill_command(text, self.settings) or text
         if others:
             model_text += f"\n\n[Biriktirilgan fayllar (ish papkasida): {', '.join(others)}]"
         try:
@@ -228,7 +228,7 @@ def _tool_source(spec) -> str:
 
 
 def create_app(settings: Settings, store: SessionStore, agent_factory, registry=None, mcp=None,
-               warmup=None, on_shutdown=None) -> FastAPI:
+               warmup=None, on_shutdown=None, voice=None, tts=None) -> FastAPI:
     build = compute_build()
     from contextlib import asynccontextmanager
 
@@ -403,6 +403,62 @@ def create_app(settings: Settings, store: SessionStore, agent_factory, registry=
         ok, answer = await hub.run_turn(rt, text)
         return {"ok": ok, "text": answer, "session_id": s.id}
 
+    # ---------- ovoz: mikrofon (STT) va ovozli javob (TTS) ----------
+    @app.get("/api/voice/status")
+    def voice_status():
+        st = voice.status() if voice is not None else {
+            "state": "idle", "available": False, "problem": "Ovoz moduli ulanmagan", "level": 0.0, "seconds": 0.0,
+            "error": ""}
+        problem = tts.available() if tts is not None else "Ovozli javob moduli ulanmagan"
+        return {**st, "tts_available": problem is None, "tts_problem": problem or ""}
+
+    @app.post("/api/voice/start")
+    async def voice_start():
+        from elnazariy.voice.manager import VoiceBusy, VoiceUnavailable
+
+        if voice is None:
+            raise HTTPException(503, "Ovoz moduli ulanmagan")
+        if any(rt.busy for rt in hub.runtimes.values()):
+            raise HTTPException(409, "Agent javob yozyapti — tugashini kuting yoki toʻxtating")
+        try:
+            await voice.start()
+        except VoiceBusy as e:
+            raise HTTPException(409, str(e)) from None
+        except VoiceUnavailable as e:
+            raise HTTPException(503, str(e)) from None
+        return voice.status()
+
+    @app.post("/api/voice/stop")
+    async def voice_stop():
+        if voice is None:
+            raise HTTPException(503, "Ovoz moduli ulanmagan")
+        text = await voice.stop()
+        return {"text": text, "error": voice.status()["error"]}
+
+    @app.post("/api/voice/cancel")
+    async def voice_cancel():
+        if voice is not None:
+            await voice.cancel()
+        return {"ok": True}
+
+    @app.post("/api/tts")
+    async def speak(body: dict):
+        from fastapi.responses import Response
+
+        text = str(body.get("text", ""))
+        if not text.strip():
+            raise HTTPException(400, "Matn boʻsh")
+        problem = tts.available() if tts is not None else "Ovozli javob moduli ulanmagan"
+        if problem:
+            raise HTTPException(503, problem)
+        try:
+            wav = await asyncio.to_thread(tts.synthesize, text)
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(500, f"Ovoz yaratib boʻlmadi: {e}") from None
+        if not wav:
+            raise HTTPException(400, "Oʻqiladigan matn yoʻq (faqat kod yoki formula)")
+        return Response(wav, media_type="audio/wav")
+
     # ---------- WebSocket ----------
     @app.websocket("/ws/events")
     async def ws_events(ws: WebSocket):
@@ -439,6 +495,9 @@ def create_app(settings: Settings, store: SessionStore, agent_factory, registry=
                         continue
                     if rt.busy:
                         await ws.send_json(Error("Agent band, kuting yoki toʻxtating").to_json())
+                        continue
+                    if voice is not None and voice.state != "idle":
+                        await ws.send_json(Error("Mikrofon yoqilgan — avval uni oʻchiring").to_json())
                         continue
                     rt.busy = True
                     files = msg.get("files") if isinstance(msg.get("files"), list) else None

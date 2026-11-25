@@ -71,13 +71,29 @@ export function TodoPanel({ todo }: { todo: TodoItem[] }) {
   );
 }
 
+export interface Speaker {
+  available: boolean;
+  playing: string | null;
+  loading: string | null;
+  speak: (key: string, text: string) => void;
+}
+
 interface Props {
   items: Item[];
   onDecide: (id: string, allow: boolean) => void;
   onOpenFile: (f: string) => void;
+  speaker?: Speaker;
 }
 
-export function ChatView({ items, onDecide, onOpenFile }: Props) {
+function SpeakButton({ k, text, sp }: { k: string; text: string; sp: Speaker }) {
+  const state = sp.loading === k ? "⏳" : sp.playing === k ? "⏹" : "🔊";
+  return (
+    <button className="ghost speak" title={sp.playing === k ? "Toʻxtatish" : "Ovozda oʻqib berish"}
+      onClick={() => sp.speak(k, text)}>{state}</button>
+  );
+}
+
+export function ChatView({ items, onDecide, onOpenFile, speaker }: Props) {
   const ref = useRef<HTMLElement>(null);
   const stick = useRef(true);
 
@@ -116,7 +132,12 @@ export function ChatView({ items, onDecide, onOpenFile }: Props) {
                 </div>
               );
             case "assistant":
-              return <div key={it.key} className="msg assistant"><Markdown text={it.text} /></div>;
+              return (
+                <div key={it.key} className="msg assistant">
+                  <Markdown text={it.text} />
+                  {speaker?.available && !it.streaming && it.text.trim() && <SpeakButton k={String(it.key)} text={it.text} sp={speaker} />}
+                </div>
+              );
             case "tool":
               return <ToolCard key={it.key} item={it} onOpenFile={onOpenFile} />;
             case "approval":

@@ -33,6 +33,16 @@ class Settings:
     python_timeout: int = 300
     home: Path = field(default_factory=lambda: Path.home() / ".elnazariy")
     auto_approve: bool = False
+    # Ovoz: modellar papkasi (bo'sh → <home>/models). Mikrofon bosilganda LLM videokartadan tushadi.
+    voice_models: str = ""
+    stt_model: str = "stt-uz"            # faster-whisper (CTranslate2) papkasi
+    stt_device: str = "auto"             # auto | cpu
+    tts_model: str = "silero/v5_cis_base.pt"
+    tts_speaker: str = "uzb_saida"
+
+
+def voice_dir(settings: Settings) -> Path:
+    return Path(settings.voice_models) if settings.voice_models else settings.home / "models"
 
 
 # Muhit o'zgaruvchisi -> maydon nomi

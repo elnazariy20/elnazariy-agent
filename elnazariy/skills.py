@@ -57,6 +57,19 @@ def load_skills(directory: Path) -> list[Skill]:
     return out
 
 
+def expand_skill_command(text: str, settings: Settings) -> str | None:
+    """'/skill-nomi vazifa' → modelga skillni yuklash ko'rsatmasi. Skill bo'lmasa None (matn o'zgarmaydi)."""
+    s = text.strip()
+    if not s.startswith("/") or len(s) < 2:
+        return None
+    name, _, rest = s[1:].partition(" ")
+    names = {sk.name for sk in all_skills(settings)}
+    if name not in names:
+        return None
+    task = rest.strip() or "Skill yoʻriqnomasiga koʻra ishni boshla (kerak boʻlsa mendan aniqlashtir)."
+    return f"Avval load_skill bilan '{name}' skillini yukla va unga amal qil. Vazifa: {task}"
+
+
 def all_skills(settings: Settings) -> list[Skill]:
     by_name: dict[str, Skill] = {}
     for d in skill_dirs(settings):
