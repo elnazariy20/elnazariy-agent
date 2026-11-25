@@ -12,6 +12,18 @@ _DANGEROUS = {".exe", ".bat", ".cmd", ".com", ".ps1", ".psm1", ".vbs", ".vbe", "
               ".msi", ".msp", ".lnk", ".scr", ".pif", ".hta", ".cpl", ".reg", ".py", ".pyw", ".jar", ".dll", ".url"}
 
 
+ICON = Path(__file__).parent / "assets" / "elnazariy.ico"
+APP_ID = "Elnazariy.ShaxsiyAgent"
+
+
+def _set_app_id() -> None:
+    """Vazifalar panelida Python emas, alohida "Elnazariy" ilovasi bo'lib ko'rinsin."""
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+    except (AttributeError, OSError):
+        pass
+
+
 def _startfile(path: str) -> None:
     os.startfile(path)  # noqa: S606 — faqat xavfsiz turdagi fayllar uchun chaqiriladi
 
@@ -111,10 +123,11 @@ def run_desktop(base_url: str, session_id: str | None, home: Path) -> bool:
     try:
         import webview
 
+        _set_app_id()
         url = f"{base_url}/?s={session_id}" if session_id else f"{base_url}/"
         webview.create_window("Elnazariy", url, js_api=DesktopApi(), width=1240, height=820,
                               min_size=(720, 520), text_select=True)
-        webview.start()
+        webview.start(icon=str(ICON))
     finally:
         release_lock(lock)
     return True

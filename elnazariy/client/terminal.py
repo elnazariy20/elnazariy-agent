@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import httpx
+from prompt_toolkit.completion import Completer
 from rich.console import Console
 from rich.live import Live
 from rich.markdown import Markdown
@@ -30,6 +31,63 @@ Alt+Enter — yangi qator, Enter — yuborish, ishlayotganda Ctrl+C — toʻxtat
 Ruxsat soʻralganda: h = ha, y = yoʻq."""
 
 MARK = {"kutilmoqda": "☐", "bajarilmoqda": "◐", "bajarildi": "☑"}
+COMMANDS = ["/yordam", "/yangi", "/avto", "/model", "/skill", "/xotira", "/papka", "/chiqish"]
+_STOP_SPIN = {"text", "tool_start", "approval", "todo", "done", "error", "settings"}
+
+
+def toolbar_text(model: str, workspace: str, auto: bool) -> str:
+    folder = Path(workspace).name or workspace
+    return (f" {model} · 📁 {folder} · avto: {'yoqilgan' if auto else 'oʻchiq'}"
+            " · /yordam · Tab — toʻldirish · Ctrl+C — toʻxtatish")
+
+
+class _Elapsed:
+    """Kutish ko'rsatkichi matni: har yangilanishda o'tgan soniyalarni qayta hisoblaydi."""
+
+    def __init__(self):
+        import time
+
+        self._time = time.monotonic
+        self.t0 = self._time()
+
+    def __rich__(self):
+        return Text(f"Elnazariy oʻylayapti… {int(self._time() - self.t0)}s", style="magenta")
+
+
+class ElnazariyCompleter(Completer):
+    """Tab bilan to'ldirish: / — buyruqlar, @ — ish papkasidagi fayllar."""
+
+    def __init__(self, get_workspace):
+        self.get_workspace = get_workspace
+
+    def get_completions(self, document, complete_event):
+        from prompt_toolkit.completion import Completion
+
+        text = document.text_before_cursor
+        if text.startswith("/") and " " not in text:
+            for cmd in COMMANDS:
+                if cmd.startswith(text):
+                    yield Completion(cmd, start_position=-len(text))
+            return
+        word = text.split()[-1] if text and not text[-1].isspace() else ""
+        if not word.startswith("@"):
+            return
+        typed = word[1:].replace("\\", "/")
+        folder, _, prefix = typed.rpartition("/")
+        base = Path(self.get_workspace()) / folder
+        try:
+            entries = sorted(base.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+        except OSError:
+            return
+        for p in entries:
+            if p.name.startswith(".") or not p.name.lower().startswith(prefix.lower()):
+                continue
+            rel = (f"{folder}/" if folder else "") + p.name + ("/" if p.is_dir() else "")
+            yield Completion("@" + rel, start_position=-len(word))
+
+    async def get_completions_async(self, document, complete_event):
+        for c in self.get_completions(document, complete_event):
+            yield c
 
 
 def parse_command(line: str) -> tuple[str, str] | None:
@@ -56,6 +114,25 @@ class Renderer:
         self.buf = ""
         self.live: Live | None = None
         self._own: list[str] = []
+        self.status = None
+        # pastki panel uchun holat
+        self.model = ""
+        self.workspace = ""
+        self.auto = False
+
+    @property
+    def spinning(self) -> bool:
+        return self.status is not None
+
+    def spin_start(self) -> None:
+        if self.status is None:
+            self.status = self.c.status(_Elapsed(), spinner="dots", spinner_style="magenta")
+            self.status.start()
+
+    def spin_stop(self) -> None:
+        if self.status is not None:
+            self.status.stop()
+            self.status = None
 
     def sent(self, text: str) -> None:
         self._own.append(text)
@@ -72,6 +149,8 @@ class Renderer:
 
     def handle(self, e: dict) -> None:
         t = e.get("type")
+        if t in _STOP_SPIN:
+            self.spin_stop()
         if t == "text":
             self.buf += e["text"]
             if self.live is None:
@@ -92,6 +171,7 @@ class Renderer:
             self.c.print(Text("\n".join(out), style="dim" if e.get("ok") else "red"))
             for f in e.get("files") or []:
                 self.c.print(Text(f"    📄 {f}", style="green"))
+            self.spin_start()  # model keyingi qadamni o'ylayapti
         elif t == "todo":
             self._flush(self.buf or None)
             body = "\n".join(f"{MARK.get(i['status'], '•')} {i['text']}" for i in e.get("items", []))
@@ -112,9 +192,11 @@ class Renderer:
                 self._own.remove(text)
             else:
                 self.c.print(Text(f"› {text}", style="bold"))
+            self.spin_start()
         elif t == "settings":
-            self.c.print(Text(f"(avto-ruxsat: {'yoqilgan' if e.get('auto_approve') else 'oʻchiq'}, "
-                              f"model: {e.get('model')})", style="dim"))
+            self.auto, self.model = bool(e.get("auto_approve")), e.get("model") or self.model
+            self.c.print(Text(f"(avto-ruxsat: {'yoqilgan' if self.auto else 'oʻchiq'}, "
+                              f"model: {self.model})", style="dim"))
 
 
 def safe_handle(renderer: Renderer, msg: dict, log: Path) -> None:
@@ -138,9 +220,10 @@ def safe_handle(renderer: Renderer, msg: dict, log: Path) -> None:
 # ======================= interaktiv sikl =======================
 
 class _Input:
-    def __init__(self, home: Path):
+    def __init__(self, home: Path, renderer: Renderer | None = None):
         self.tty = sys.stdin.isatty()
         self.session = None
+        self.renderer = renderer
         if self.tty:
             from prompt_toolkit import PromptSession
             from prompt_toolkit.history import FileHistory
@@ -153,7 +236,14 @@ class _Input:
                 event.current_buffer.insert_text("\n")
 
             home.mkdir(parents=True, exist_ok=True)
-            self.session = PromptSession(history=FileHistory(str(home / "history.txt")), key_bindings=kb)
+            r = renderer
+            self.session = PromptSession(
+                history=FileHistory(str(home / "history.txt")),
+                key_bindings=kb,
+                completer=ElnazariyCompleter(lambda: r.workspace if r and r.workspace else "."),
+                complete_while_typing=True,
+                bottom_toolbar=(lambda: toolbar_text(r.model, r.workspace, r.auto)) if r else None,
+            )
 
     async def ask(self, prompt: str) -> str:
         if self.session is not None:
@@ -182,7 +272,7 @@ async def run_terminal(base: str, session_id: str, home: Path) -> None:
 
     console = Console()
     renderer = Renderer(console)
-    inp = _Input(home)
+    inp = _Input(home, renderer)
     pending_skill = ""
 
     while True:  # har aylanish — bitta suhbat (/yangi yangisiga o'tkazadi)
@@ -194,6 +284,8 @@ async def run_terminal(base: str, session_id: str, home: Path) -> None:
                 console.print(Text(f"✗ {first.get('message')}", style="bold red"))
                 return
             sess = first["session"]
+            renderer.model, renderer.workspace = first.get("model", ""), sess["workspace"]
+            renderer.auto = bool(first.get("auto_approve"))
             console.print(Panel(
                 f"[bold]Elnazariy[/bold] v{__version__} · {first.get('model')}\n📁 {sess['workspace']}\n"
                 f"[dim]/yordam — buyruqlar · Ctrl+D — chiqish[/dim]",

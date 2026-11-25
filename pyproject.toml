@@ -38,7 +38,7 @@ elnazariy = "elnazariy.launcher:main"
 include = ["elnazariy*"]
 
 [tool.setuptools.package-data]
-elnazariy = ["server/static/**/*", "skills_builtin/**/*"]
+elnazariy = ["server/static/**/*", "skills_builtin/**/*", "assets/*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

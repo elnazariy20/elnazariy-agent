@@ -75,6 +75,20 @@ def test_pick_folder_cancelled(monkeypatch):
     assert DesktopApi().pick_folder() is None
 
 
+def test_window_uses_own_icon_and_app_id(monkeypatch, tmp_path):
+    import webview
+
+    seen = {}
+    monkeypatch.setattr(webview, "create_window", lambda title, url, **kw: seen.update(title=title, url=url))
+    monkeypatch.setattr(webview, "start", lambda *a, **kw: seen.update(start=kw))
+    monkeypatch.setattr(desktop, "_set_app_id", lambda: seen.update(app_id=True))
+    assert desktop.run_desktop("http://127.0.0.1:8765", "s1", tmp_path) is True
+    assert seen["title"] == "Elnazariy" and seen["url"].endswith("/?s=s1")
+    assert seen["app_id"] is True
+    icon = Path(seen["start"]["icon"])
+    assert icon.name == "elnazariy.ico" and icon.is_file()
+
+
 def test_quit_destroys_window(monkeypatch):
     import webview
 

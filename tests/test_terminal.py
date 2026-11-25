@@ -97,6 +97,49 @@ def test_render_error_is_logged_and_does_not_kill_receiver(tmp_path, monkeypatch
     assert "chizishda xato" in shown
 
 
+def test_spinner_starts_on_own_message_and_stops_on_first_output():
+    r, con = make()
+    r.sent("salom")
+    r.handle({"type": "user_echo", "text": "salom"})
+    assert r.spinning
+    r.handle({"type": "text", "text": "Salom"})
+    assert not r.spinning
+    r.handle({"type": "done", "text": "Salom"})
+    assert not r.spinning
+
+
+def test_spinner_resumes_after_tool_and_stops_on_error():
+    r, con = make()
+    r.handle({"type": "tool_start", "id": "1", "name": "lint", "args": {}})
+    r.handle({"type": "tool_end", "id": "1", "name": "lint", "ok": True, "output": "ok", "files": []})
+    assert r.spinning  # model keyingi qadamni o'ylayapti
+    r.handle({"type": "error", "message": "x"})
+    assert not r.spinning
+
+
+def test_toolbar_shows_model_folder_and_auto():
+    from elnazariy.client.terminal import toolbar_text
+
+    t = toolbar_text("qwen3.5:4b", r"D:\Projects\hisobot", False)
+    assert "qwen3.5:4b" in t and "hisobot" in t and "avto: oʻchiq" in t and "/yordam" in t
+    assert "avto: yoqilgan" in toolbar_text("m", "C:\\", True)
+
+
+def test_completer_slash_commands_and_files(tmp_path):
+    from prompt_toolkit.document import Document
+
+    from elnazariy.client.terminal import ElnazariyCompleter
+
+    (tmp_path / "calc.py").write_text("x", encoding="utf-8")
+    (tmp_path / "rasm.png").write_bytes(b"x")
+    comp = ElnazariyCompleter(lambda: tmp_path)
+    cmds = [c.text for c in comp.get_completions(Document("/mo"), None)]
+    assert "/model" in cmds
+    files = [c.text for c in comp.get_completions(Document("bu nima @ca"), None)]
+    assert "@calc.py" in files
+    assert [c.text for c in comp.get_completions(Document("oddiy matn"), None)] == []
+
+
 def test_help_is_uzbek_and_lists_commands():
     for cmd in ("/yordam", "/yangi", "/avto", "/model", "/skill", "/xotira", "/chiqish"):
         assert cmd in HELP
