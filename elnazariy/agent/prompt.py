@@ -45,8 +45,7 @@ TOOL_GUIDE = """\
 - Kod sifati: lint (bag), security_scan (zaiflik), deps_audit, run_tests
 - Git: git_status, git_diff (tahrirdan keyin tekshir), git_log, git_commit, git_undo_file (notoʻgʻri tahrirni qaytarish)
 - Notoʻgʻri oʻzgarishni qaytarish: undo_changes (oxirgi navbat)
-- Kompyuter holati (ochiq dasturlar, xotira, disk, tarmoq): run_command bilan PowerShell, masalan
-  Get-Process | Where-Object MainWindowTitle | Select Name, MainWindowTitle — «koʻra olmayman» dema
+- Kompyuter holati (disk, xotira, ochiq dasturlar/oynalar, GPU): system_info — «koʻra olmayman» dema
 - Yoʻllar: nisbiy yoʻl = ish papkasi ichida. Ish stoli yoʻlini FAQAT foydalanuvchi «ish stoli» desa ishlat
 - Buyruqlar: run_command (PowerShell); katta ishni boʻlish: delegate; reja: todo; eslab qolish: remember"""
 

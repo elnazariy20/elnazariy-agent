@@ -233,7 +233,7 @@ def test_static_prompt_separates_user_and_assistant_roles():
     assert "Foydalanuvchi — bu kompyuter egasi" in p
     assert "«siz»" in p
     assert "taxminiy" in p and "oʻzing toʻqib" in p
-    assert "Get-Process" in p
+    assert "system_info" in p
     assert "ish stoli" in p.lower()
 
 

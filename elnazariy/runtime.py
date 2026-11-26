@@ -24,6 +24,7 @@ from elnazariy.tools import (
     rag,
     shell,
     skills_tool,
+    sysinfo,
     trash,
     undo,
     uzbek,
@@ -32,7 +33,7 @@ from elnazariy.tools import (
 from elnazariy.tools.registry import Registry, ToolContext, collect_tools, load_plugins
 
 BUILTIN_MODULES = (files, shell, mathtool, code_check, pyexec, data, office, uzbek, planning, memory, skills_tool, rag,
-                   vision, pdf, gittools, trash, undo)
+                   vision, pdf, gittools, trash, undo, sysinfo)
 
 
 def build_registry(settings: Settings, plugins: bool = True) -> Registry:
