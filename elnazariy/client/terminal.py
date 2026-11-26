@@ -3,16 +3,25 @@
 from __future__ import annotations
 
 import asyncio
+import difflib
 import json
+import os
+import re
+import shutil
 import sys
+import threading
+import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 import httpx
 from prompt_toolkit.completion import Completer
+from rich import box
 from rich.console import Console
 from rich.live import Live
 from rich.markdown import Markdown
+from rich.padding import Padding
 from rich.panel import Panel
 from rich.text import Text
 
@@ -29,18 +38,124 @@ Elnazariy — yordam
   /papka           joriy ish papkasi
   /chiqish         chiqish (yoki Ctrl+D)
 @fayl — faylni biriktirish (rasm boʻlsa model koʻradi): masalan  @skrinshot.png bu xato nima?
-Tab — buyruq va fayl nomini toʻldirish. Alt+Enter — yangi qator, Enter — yuborish, Ctrl+C — toʻxtatish.
+Tab — buyruq va fayl nomini toʻldirish. Alt+Enter — yangi qator, Enter — yuborish.
+Esc yoki Ctrl+C — joriy javobni toʻxtatish. Shift+Tab — avto-ruxsatni almashtirish.
 Ruxsat soʻralganda: 1 — ha, 2 — shu suhbatda doim, 3 — yoʻq; ↑↓ Enter."""
 
 MARK = {"kutilmoqda": "☐", "bajarilmoqda": "◐", "bajarildi": "☑"}
 COMMANDS = ["/yordam", "/yangi", "/avto", "/model", "/skill", "/xotira", "/papka", "/chiqish"]
 _STOP_SPIN = {"text", "tool_start", "approval", "todo", "done", "error", "settings"}
+_WRITES = re.compile(r"write|edit|append|create|save|export|pptx|pdf", re.IGNORECASE)
 
 
-def toolbar_text(model: str, workspace: str, auto: bool) -> str:
-    folder = Path(workspace).name or workspace
-    return (f" {model} · 📁 {folder} · avto: {'yoqilgan' if auto else 'oʻchiq'}"
-            " · /yordam · Tab — toʻldirish · Ctrl+C — toʻxtatish")
+@dataclass(frozen=True)
+class Glyphs:
+    tool: str = "⏺"
+    result: str = "⎿"
+    spin: str = "✻"
+    star: str = "✦"
+    rule: str = "─"
+
+
+ASCII_GLYPHS = Glyphs(tool="*", result="`-", spin="*", star="*", rule="-")
+
+
+def glyphs_for(encoding: str | None) -> Glyphs:
+    """Konsol kodirovkasi belgilarni (⏺ ⎿ ✻ ✦ ─) ko'tarmasa — ASCII almashtirgichlar."""
+    try:
+        for v in vars(Glyphs()).values():
+            v.encode(encoding or "ascii")
+    except (UnicodeEncodeError, LookupError):
+        return ASCII_GLYPHS
+    return Glyphs()
+
+
+def ensure_utf8(stream) -> None:
+    """Windows cp1251/cp866 konsolida ʻ va ⏺ yozganda UnicodeEncodeError bo'lmasin."""
+    try:
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError, OSError):
+        pass
+
+
+def render_banner(version: str, model: str, stt_model: str, workspace: str, g: Glyphs = Glyphs()) -> Panel:
+    head = f"{g.star} Elnazariy v{version} · {model}" + (f" · stt: {stt_model}" if stt_model else "")
+    body = Text(head, style="bold")
+    body.append(f"\n  {workspace}", style="dim")
+    return Panel(body, box=box.ROUNDED, border_style="magenta", expand=False)
+
+
+def render_diff(old: str, new: str, limit: int = 20) -> Text:
+    """edit_file natijasi: unified diff, `+` yashil, `-` qizil, ko'pi bilan `limit` qator."""
+    lines = list(difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=1))[2:]
+    out = Text()
+    for i, ln in enumerate(lines[:limit]):
+        style = "green" if ln.startswith("+") else "red" if ln.startswith("-") else "dim"
+        out.append(ln, style=style)
+        if i < min(len(lines), limit) - 1:
+            out.append("\n")
+    if len(lines) > limit:
+        out.append(f"\n…yana {len(lines) - limit} qator", style="dim")
+    return out
+
+
+def toolbar_fragments(auto: bool, tokens: int, limit: int) -> list[tuple[str, str]]:
+    pct = round(100 * tokens / limit) if limit else 0
+    style = "ansired" if pct >= 95 else "ansiyellow" if pct >= 80 else ""
+    return [("", f"  avto: {'yoqilgan' if auto else 'oʻchiq'} (Shift+Tab) · "),
+            (style, f"kontekst {pct}%"), ("", " · /yordam")]
+
+
+def toolbar_text(auto: bool, tokens: int, limit: int) -> str:
+    return "".join(t for _, t in toolbar_fragments(auto, tokens, limit))
+
+
+def make_key_bindings(toggle_auto):
+    """Kiritish tugmalari: Alt+Enter — yangi qator, Shift+Tab — avto rejimi (server `command avto`)."""
+    from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.keys import Keys
+
+    kb = KeyBindings()
+
+    @kb.add("escape", "enter")
+    def _newline(event):
+        event.current_buffer.insert_text("\n")
+
+    @kb.add(Keys.BackTab)
+    def _auto(event):
+        toggle_auto()
+
+    return kb
+
+
+class EscWatcher:
+    """Navbat davomida Esc bosilishini kuzatadi (faqat Windows konsoli); bosilsa `on_esc` chaqiriladi."""
+
+    def __init__(self, on_esc):
+        self.on_esc = on_esc
+        self.paused = False
+        self._stop = threading.Event()
+
+    def start(self) -> None:
+        if os.name != "nt" or not sys.stdin.isatty():
+            return
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _run(self) -> None:
+        import msvcrt
+
+        while not self._stop.is_set():
+            if not self.paused and msvcrt.kbhit():
+                ch = msvcrt.getwch()
+                if ch == "\x1b":
+                    self.on_esc()
+                elif ch in ("\x00", "\xe0"):
+                    msvcrt.getwch()
+            else:
+                time.sleep(0.05)
 
 
 class ApprovalMenu:
@@ -106,14 +221,14 @@ async def choose_approval(danger: bool) -> Literal["yes", "always", "no"]:
 class _Elapsed:
     """Kutish ko'rsatkichi matni: har yangilanishda o'tgan soniyalarni qayta hisoblaydi."""
 
-    def __init__(self):
-        import time
-
+    def __init__(self, verb=lambda: "Oʻylayapti", glyph: str = "✻"):
         self._time = time.monotonic
         self.t0 = self._time()
+        self.verb, self.glyph = verb, glyph
 
     def __rich__(self):
-        return Text(f"Elnazariy oʻylayapti… {int(self._time() - self.t0)}s", style="magenta")
+        return Text(f"{self.glyph} {self.verb()}… {int(self._time() - self.t0)}s · Esc — toʻxtatish",
+                    style="magenta")
 
 
 class ElnazariyCompleter(Completer):
@@ -193,10 +308,15 @@ class Renderer:
         self.live: Live | None = None
         self._own: list[str] = []
         self.status = None
+        self.g = glyphs_for(console.encoding)
+        self.verb = "Oʻylayapti"
+        self._tool_args: dict[str, dict] = {}
         # pastki panel uchun holat
         self.model = ""
         self.workspace = ""
         self.auto = False
+        self.tokens = 0
+        self.limit = 0
 
     @property
     def spinning(self) -> bool:
@@ -204,7 +324,7 @@ class Renderer:
 
     def spin_start(self) -> None:
         if self.status is None:
-            self.status = self.c.status(_Elapsed(), spinner="dots", spinner_style="magenta")
+            self.status = self.c.status(_Elapsed(lambda: self.verb, self.g.spin), spinner="dots", spinner_style="magenta")
             self.status.start()
 
     def spin_stop(self) -> None:
@@ -239,17 +359,24 @@ class Renderer:
                 self.live.update(Markdown(self.buf))
         elif t == "tool_start":
             self._flush(self.buf or None)
-            self.c.print(Text(f"⏺ {e['name']}({_args_summary(e.get('args', {}))})", style="cyan"))
+            self._tool_args[e.get("id", "")] = e.get("args") or {}
+            self.c.print(Text(f"{self.g.tool} {e['name']}({_args_summary(e.get('args', {}))})", style="cyan"))
         elif t == "tool_end":
             lines = (e.get("output") or "").splitlines() or [""]
             first = ("" if e.get("ok") else "✗ ") + lines[0][:120]
-            out = [f"  ⎿ {first}"] + [f"    {ln[:120]}" for ln in lines[1:3]]
+            out = [f"  {self.g.result}  {first}"] + [f"     {ln[:120]}" for ln in lines[1:3]]
             if len(lines) > 3:
-                out.append(f"    … (+{len(lines) - 3} qator)")
+                out.append(f"     … (+{len(lines) - 3} qator)")
             self.c.print(Text("\n".join(out), style="dim" if e.get("ok") else "red"))
+            args = self._tool_args.pop(e.get("id", ""), {})
+            if e.get("name") == "edit_file" and e.get("ok") and "old" in args and "new" in args:
+                self.c.print(Padding(render_diff(str(args["old"]), str(args["new"])), (0, 0, 0, 5)))
+            self.verb = "Yozyapti" if _WRITES.search(e.get("name", "")) else "Tahlil qilyapti"
             for f in e.get("files") or []:
                 self.c.print(Text(f"    📄 {f}", style="green"))
             self.spin_start()  # model keyingi qadamni o'ylayapti
+        elif t == "usage":
+            self.tokens, self.limit = int(e.get("tokens", 0)), int(e.get("limit", 0))
         elif t == "todo":
             self._flush(self.buf or None)
             body = "\n".join(f"{MARK.get(i['status'], '•')} {i['text']}" for i in e.get("items", []))
@@ -272,6 +399,7 @@ class Renderer:
                 self.c.print(Text(f"› {text}", style="bold"))
             for f in e.get("files") or []:
                 self.c.print(Text(f"  📎 {f}", style="cyan"))
+            self.verb = "Oʻylayapti"
             self.spin_start()
         elif t == "reminder":
             self._flush(self.buf or None)
@@ -304,30 +432,27 @@ def safe_handle(renderer: Renderer, msg: dict, log: Path) -> None:
 # ======================= interaktiv sikl =======================
 
 class _Input:
-    def __init__(self, home: Path, renderer: Renderer | None = None):
+    def __init__(self, home: Path, renderer: Renderer | None = None, toggle_auto=lambda: None):
         self.tty = sys.stdin.isatty()
         self.session = None
         self.renderer = renderer
         if self.tty:
             from prompt_toolkit import PromptSession
             from prompt_toolkit.history import FileHistory
-            from prompt_toolkit.key_binding import KeyBindings
-
-            kb = KeyBindings()
-
-            @kb.add("escape", "enter")
-            def _(event):
-                event.current_buffer.insert_text("\n")
-
             home.mkdir(parents=True, exist_ok=True)
             r = renderer
             self.session = PromptSession(
                 history=FileHistory(str(home / "history.txt")),
-                key_bindings=kb,
+                key_bindings=make_key_bindings(toggle_auto),
                 completer=ElnazariyCompleter(lambda: r.workspace if r and r.workspace else "."),
                 complete_while_typing=True,
-                bottom_toolbar=(lambda: toolbar_text(r.model, r.workspace, r.auto)) if r else None,
+                bottom_toolbar=(lambda: [("", self._rule() + "\n")] + toolbar_fragments(r.auto, r.tokens, r.limit))
+                if r else None,
             )
+
+    def _rule(self) -> str:
+        g = self.renderer.g if self.renderer else Glyphs()
+        return g.rule * max(shutil.get_terminal_size((80, 24)).columns - 1, 10)
 
     async def choose_approval(self, danger: bool) -> str:
         if self.session is not None:
@@ -344,6 +469,7 @@ class _Input:
             from prompt_toolkit.patch_stdout import patch_stdout
 
             with patch_stdout():
+                print(self._rule())  # kiritish ramkasining yuqori chizig'i (pastki — toolbar tepasida)
                 return await self.session.prompt_async(prompt)
         print(prompt, end="", flush=True)
         line = await asyncio.to_thread(sys.stdin.readline)
@@ -375,10 +501,19 @@ async def cleanup_empty_session(base: str, session_id: str, sent_any: bool) -> N
 async def run_terminal(base: str, session_id: str, home: Path) -> None:
     import websockets
 
+    ensure_utf8(sys.stdout)
+    ensure_utf8(sys.stderr)
     console = Console()
     renderer = Renderer(console)
-    inp = _Input(home, renderer)
     pending_skill = ""
+    ws_ref: list = []  # joriy ulanish: Shift+Tab tugmasi unga `avto` yuboradi
+
+    def toggle_auto() -> None:
+        if ws_ref:
+            asyncio.get_running_loop().create_task(
+                ws_ref[0].send(json.dumps({"type": "command", "name": "avto", "arg": None})))
+
+    inp = _Input(home, renderer, toggle_auto)
 
     while True:  # har aylanish — bitta suhbat (/yangi yangisiga o'tkazadi)
         control: asyncio.Queue[dict] = asyncio.Queue()
@@ -391,10 +526,10 @@ async def run_terminal(base: str, session_id: str, home: Path) -> None:
             sess = first["session"]
             renderer.model, renderer.workspace = first.get("model", ""), sess["workspace"]
             renderer.auto = bool(first.get("auto_approve"))
-            console.print(Panel(
-                f"[bold]Elnazariy[/bold] v{__version__} · {first.get('model')}\n📁 {sess['workspace']}\n"
-                f"[dim]/yordam — buyruqlar · Ctrl+D — chiqish[/dim]",
-                border_style="magenta", expand=False))
+            ws_ref[:] = [ws]
+            console.print(render_banner(__version__, first.get("model") or "", first.get("stt_model") or "",
+                                        sess["workspace"], renderer.g))
+            console.print(Text("  /yordam — buyruqlar · Esc — toʻxtatish · Ctrl+D — chiqish", style="dim"))
             if first.get("messages"):
                 console.print(Text(f"(davom etilmoqda: {len(first['messages'])} ta oldingi xabar)", style="dim"))
 
@@ -413,6 +548,20 @@ async def run_terminal(base: str, session_id: str, home: Path) -> None:
             recv_task = asyncio.create_task(receiver())
 
             async def wait_turn():
+                loop = asyncio.get_running_loop()
+
+                def esc() -> None:
+                    loop.call_soon_threadsafe(lambda: asyncio.ensure_future(
+                        ws.send(json.dumps({"type": "command", "name": "stop"}))))
+
+                watcher = EscWatcher(esc)
+                watcher.start()
+                try:
+                    await _wait_turn_inner(watcher)
+                finally:
+                    watcher.stop()
+
+            async def _wait_turn_inner(watcher):
                 while True:
                     try:
                         msg = await control.get()
@@ -422,10 +571,13 @@ async def run_terminal(base: str, session_id: str, home: Path) -> None:
                         await ws.send(json.dumps({"type": "command", "name": "stop"}))
                         continue
                     if msg["type"] == "approval":
+                        watcher.paused = True  # menyu o'z tugmalarini o'qiydi
                         try:
                             res = await inp.choose_approval(bool(msg.get("danger")))
                         except (EOFError, KeyboardInterrupt):
                             res = "no"
+                        finally:
+                            watcher.paused = False
                         await ws.send(json.dumps({"type": "approve", "id": msg["id"],
                                                   "allow": res != "no", "always": res == "always"}))
                     else:

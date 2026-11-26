@@ -62,6 +62,8 @@ def default_agent_factory(settings: Settings, registry: Registry):
     """Server uchun: (session, sessiya sozlamalari, approve) -> Agent."""
 
     def factory(session, sess_settings: Settings, approve) -> Agent:
+        fixed = fixed_prompt_tokens(registry, settings)
+
         def ctx_factory(emit):
             async def approve_in_order(tool, summary):
                 return await approve(tool, summary, emit)
@@ -76,7 +78,8 @@ def default_agent_factory(settings: Settings, registry: Registry):
             system_prompt=lambda: build_static_prompt(all_skills(settings)),
             context=lambda: build_context(sess_settings, session.workspace),
             # MCP asboblari keyin qo'shilishi mumkin — har agent yaratilganda qayta hisoblanadi
-            trim=make_trimmer(sess_settings.num_ctx, fixed_prompt_tokens(registry, settings)),
+            trim=make_trimmer(sess_settings.num_ctx, fixed),
+            fixed_tokens=fixed,
         )
 
     return factory

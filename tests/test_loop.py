@@ -45,8 +45,8 @@ async def test_tool_then_answer(settings, ws, registry):
     llm = FakeLLM([call_tool("read_file", {"path": "a.py"}), say("Tayyor: fayl salom chiqaradi")])
     agent = make_agent(settings, ws, llm, registry)
     events = await run(agent, "a.py ni o'qi")
-    assert [e.type for e in events] == ["tool_start", "tool_end", "text", "done"]
-    assert events[1].ok and "salom" in events[1].output
+    assert [e.type for e in events] == ["usage", "tool_start", "tool_end", "usage", "text", "done"]
+    assert events[2].ok and "salom" in events[2].output
     assert events[-1].text == "Tayyor: fayl salom chiqaradi"
     roles = [m["role"] for m in agent.history]
     assert roles == ["user", "assistant", "tool", "assistant"]
@@ -142,7 +142,7 @@ async def test_max_steps_stops_with_uzbek_error(settings, ws, registry):
 async def test_ollama_unavailable_becomes_error_event(settings, ws, registry):
     agent = make_agent(settings, ws, DownLLM(), registry)
     events = await run(agent, "x")
-    assert len(events) == 1 and isinstance(events[0], Error) and "Ollama" in events[0].message
+    assert [e.type for e in events] == ["usage", "error"] and "Ollama" in events[1].message
 
 
 async def test_unexpected_exception_becomes_error(settings, ws, registry):
@@ -220,6 +220,20 @@ async def test_cancel_by_closing_stream(settings, ws, registry):
     registry.add(sekin)
     agent = make_agent(settings, ws, FakeLLM([call_tool("sekin", {})]), registry)
     gen = agent.run("x")
+    assert (await gen.__anext__()).type == "usage"
     first = await gen.__anext__()
     assert first.type == "tool_start"
     await asyncio.wait_for(gen.aclose(), timeout=2)  # osilib qolmaydi
+
+
+async def test_usage_event_emitted_each_step(settings, ws, registry):
+    settings.num_ctx = 8000
+    llm = FakeLLM([call_tool("read_file", {"path": "a.py"}), say("Tayyor: fayl salom chiqaradi")])
+    agent = make_agent(settings, ws, llm, registry)
+    agent.fixed_tokens = 1000
+    events = await run(agent, "a.py ni o'qi")
+    usages = [e for e in events if e.type == "usage"]
+    assert len(usages) == 2  # har model chaqiruvidan oldin bittadan
+    assert all(u.limit == 8000 and u.tokens >= 1000 for u in usages)
+    assert usages[1].tokens > usages[0].tokens  # tarix o'sdi
+    assert events[0].type == "usage" and usages[0].to_json()["type"] == "usage"

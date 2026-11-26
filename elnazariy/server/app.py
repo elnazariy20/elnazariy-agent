@@ -512,6 +512,7 @@ def create_app(settings: Settings, store: SessionStore, agent_factory, registry=
             await ws.send_json({
                 "type": "history", "messages": store.messages(sid), "session": store.get(sid).to_json(),
                 "busy": rt.busy, "auto_approve": rt.settings.auto_approve, "model": rt.settings.model,
+                "stt_model": rt.settings.stt_model,
             })
             while True:
                 msg = await ws.receive_json()

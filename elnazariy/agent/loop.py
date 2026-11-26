@@ -15,6 +15,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
+from elnazariy.agent.context import estimate_tokens
 from elnazariy.agent.events import (
     Done,
     Error,
@@ -23,6 +24,7 @@ from elnazariy.agent.events import (
     Thinking,
     ToolEnd,
     ToolStart,
+    Usage,
 )
 from elnazariy.agent.understand import annotate
 from elnazariy.config import Settings
@@ -97,7 +99,9 @@ class Agent:
         trim: Callable[[list[dict]], list[dict]] | None = None,
         context: Callable[[], str] | None = None,
         inherit_turn_id: bool = False,
+        fixed_tokens: int = 0,
     ):
+        self.fixed_tokens = fixed_tokens  # statik prompt + asboblar sxemasi (taxminiy tokenlar)
         self.settings = settings
         self.llm = llm
         self.registry = registry
@@ -181,7 +185,9 @@ class Agent:
             messages = [{"role": "system", "content": self.system_prompt()}]
             if self.context is not None:
                 messages.append({"role": "system", "content": self.context()})
-            messages += self.trim(self.history)
+            trimmed = self.trim(self.history)
+            messages += trimmed
+            await emit(Usage(estimate_tokens(trimmed) + self.fixed_tokens, self.settings.num_ctx))
             text, calls = "", []
             async for chunk in self.llm.chat(messages, self.registry.schemas()):
                 if chunk.thinking:

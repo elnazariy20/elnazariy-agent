@@ -124,7 +124,7 @@ def test_approval_comes_after_tool_start(env, ws_dir):
         a.receive_json()
         a.send_json({"type": "user", "text": "yoz"})
         msgs = collect_until(a, end_types=("approval",))
-        assert [m["type"] for m in msgs] == ["user_echo", "tool_start", "approval"]
+        assert [m["type"] for m in msgs] == ["user_echo", "usage", "tool_start", "approval"]
         a.send_json({"type": "approve", "id": msgs[-1]["id"], "allow": False})
         collect_until(a)
 

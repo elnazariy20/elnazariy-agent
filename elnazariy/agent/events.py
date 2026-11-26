@@ -60,6 +60,13 @@ class TodoUpdate(Event):
 
 
 @dataclass
+class Usage(Event):
+    type: ClassVar[str] = "usage"
+    tokens: int
+    limit: int
+
+
+@dataclass
 class Done(Event):
     type: ClassVar[str] = "done"
     text: str

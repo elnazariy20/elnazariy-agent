@@ -120,9 +120,9 @@ def test_spinner_resumes_after_tool_and_stops_on_error():
 def test_toolbar_shows_model_folder_and_auto():
     from elnazariy.client.terminal import toolbar_text
 
-    t = toolbar_text("qwen3.5:4b", r"D:\Projects\hisobot", False)
-    assert "qwen3.5:4b" in t and "hisobot" in t and "avto: oʻchiq" in t and "/yordam" in t
-    assert "avto: yoqilgan" in toolbar_text("m", "C:\\", True)
+    t = toolbar_text(False, 0, 1000)
+    assert "avto: oʻchiq" in t and "/yordam" in t and "kontekst 0%" in t
+    assert "avto: yoqilgan" in toolbar_text(True, 0, 1000)
 
 
 def test_completer_slash_commands_and_files(tmp_path):
@@ -235,3 +235,120 @@ def test_reminder_rendering():
     r.handle({"type": "reminder", "id": "a", "text": "dori ichish", "late": True})
     out = text(con)
     assert "Eslatma" in out and "dori ichish (kechikdi)" in out
+
+
+def test_banner_contains_model_and_folder():
+    from rich import box
+
+    from elnazariy.client.terminal import render_banner
+
+    p = render_banner("1.2.3", "qwen3.5:4b", "small", r"D:\Projects\hisobot")
+    con = Console(record=True, width=100, force_terminal=False, color_system=None)
+    con.print(p)
+    out = con.export_text()
+    assert p.box is box.ROUNDED
+    assert "✦ Elnazariy v1.2.3" in out and "qwen3.5:4b" in out and "small" in out and "hisobot" in out
+
+
+def test_tool_line_format():
+    r, con = make()
+    r.handle({"type": "tool_start", "id": "1", "name": "read_file", "args": {"path": "a.py"}})
+    r.handle({"type": "tool_end", "id": "1", "name": "read_file", "ok": True, "output": "l1\nl2\nl3\nl4",
+              "files": []})
+    out = text(con)
+    assert "⏺ read_file(a.py)" in out
+    assert "  ⎿  l1" in out and "l3" in out and "l4" not in out
+
+
+def test_diff_colors():
+    from elnazariy.client.terminal import render_diff
+
+    t = render_diff("a\nb\n", "a\nc\n")
+    styles = {t.plain[s.start:s.end].strip(): str(s.style) for s in t.spans}
+    assert any("-b" == k and "red" in v for k, v in styles.items())
+    assert any("+c" == k and "green" in v for k, v in styles.items())
+    big = render_diff("", "\n".join(f"x{i}" for i in range(50)))
+    assert "…yana" in big.plain and "qator" in big.plain
+    assert len(big.plain.splitlines()) <= 21
+
+
+def test_edit_file_shows_diff():
+    r, con = make()
+    r.handle({"type": "tool_start", "id": "1", "name": "edit_file",
+              "args": {"path": "a.py", "old": "x = 1", "new": "x = 2"}})
+    r.handle({"type": "tool_end", "id": "1", "name": "edit_file", "ok": True, "output": "OK", "files": []})
+    out = text(con)
+    assert "-x = 1" in out and "+x = 2" in out
+
+
+def test_toolbar_context_percent():
+    from elnazariy.client.terminal import toolbar_fragments
+
+    def joined(a, t, lim):
+        return "".join(s for _, s in toolbar_fragments(a, t, lim))
+
+    assert "avto: oʻchiq (Shift+Tab) · kontekst 50% · /yordam" in joined(False, 500, 1000)
+    assert "avto: yoqilgan" in joined(True, 0, 1000)
+
+    def style(t):
+        return next(st for st, s in toolbar_fragments(False, t, 1000) if "kontekst" in s)
+
+    assert "yellow" not in style(790) and "red" not in style(790)
+    assert "yellow" in style(800) and "red" in style(950)
+
+
+def test_usage_event_updates_renderer():
+    r, con = make()
+    r.handle({"type": "usage", "tokens": 400, "limit": 1000})
+    assert (r.tokens, r.limit) == (400, 1000)
+    assert text(con) == ""
+
+
+def test_shift_tab_sends_avto():
+    from prompt_toolkit.keys import Keys
+
+    from elnazariy.client.terminal import make_key_bindings
+
+    calls = []
+    kb = make_key_bindings(lambda: calls.append("avto"))
+    b = [b for b in kb.bindings if b.keys == (Keys.BackTab,)]
+    assert b
+    b[0].handler(None)
+    assert calls == ["avto"]
+
+
+def test_spinner_text_format_and_verbs():
+    from elnazariy.client.terminal import _Elapsed
+
+    e = _Elapsed(lambda: "Tahlil qilyapti")
+    assert e.__rich__().plain == "✻ Tahlil qilyapti… 0s · Esc — toʻxtatish"
+    r, _ = make()
+    assert r.verb == "Oʻylayapti"
+    r.handle({"type": "tool_start", "id": "1", "name": "write_file", "args": {}})
+    r.handle({"type": "tool_end", "id": "1", "name": "write_file", "ok": True, "output": "ok", "files": []})
+    assert r.verb == "Yozyapti"
+    r.handle({"type": "tool_start", "id": "2", "name": "read_file", "args": {}})
+    r.handle({"type": "tool_end", "id": "2", "name": "read_file", "ok": True, "output": "ok", "files": []})
+    assert r.verb == "Tahlil qilyapti"
+    r.spin_stop()
+
+
+def test_ascii_fallback_on_legacy_console():
+    from elnazariy.client.terminal import glyphs_for
+
+    assert glyphs_for("utf-8").tool == "⏺"
+    g = glyphs_for("cp1251")
+    for v in vars(g).values():
+        v.encode("cp1251")  # xato bermasligi kerak
+    assert g.tool != "⏺"
+
+
+def test_ensure_utf8_reconfigures_stream():
+    import io
+
+    from elnazariy.client.terminal import ensure_utf8
+
+    s = io.TextIOWrapper(io.BytesIO(), encoding="cp1251")
+    ensure_utf8(s)
+    assert s.encoding.lower().replace("-", "") == "utf8"
+    s.write("⏺ ⎿ ✻ ✦ oʻ")  # UnicodeEncodeError bo'lmasligi kerak
