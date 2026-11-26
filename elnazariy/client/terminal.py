@@ -128,33 +128,78 @@ def make_key_bindings(toggle_auto):
     return kb
 
 
-class EscWatcher:
-    """Navbat davomida Esc bosilishini kuzatadi (faqat Windows konsoli); bosilsa `on_esc` chaqiriladi."""
+_BG_TASKS: set = set()
 
-    def __init__(self, on_esc):
+
+def _send_command(ws, name: str) -> None:
+    """Buyruqni fon vazifasi sifatida yuboradi; vazifa havolasi saqlanadi, uzilgan ulanish xatosi yutiladi."""
+    task = asyncio.get_running_loop().create_task(ws.send(json.dumps({"type": "command", "name": name, "arg": None})))
+    _BG_TASKS.add(task)
+
+    def _done(t):
+        _BG_TASKS.discard(t)
+        if not t.cancelled():
+            t.exception()  # ConnectionClosed va h.k. — "never retrieved" ogohlantirishisiz
+
+    task.add_done_callback(_done)
+
+
+def send_avto(ws) -> None:
+    _send_command(ws, "avto")
+
+
+def send_stop(ws) -> None:
+    _send_command(ws, "stop")
+
+
+class EscWatcher:
+    """Navbat davomida Esc ni kuzatadi (faqat Windows konsoli); bosilsa `on_esc` chaqiriladi.
+
+    Esc dan boshqa bosilgan harflar `buffer` da saqlanadi — keyingi kiritish qatoriga `default=` bo'ladi."""
+
+    def __init__(self, on_esc, kbhit=None, getwch=None):
         self.on_esc = on_esc
         self.paused = False
+        self.buffer = ""
+        self._kbhit, self._getwch = kbhit, getwch
         self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
 
     def start(self) -> None:
-        if os.name != "nt" or not sys.stdin.isatty():
-            return
-        threading.Thread(target=self._run, daemon=True).start()
+        if self._kbhit is None:
+            if os.name != "nt" or not sys.stdin.isatty():
+                return
+            import msvcrt
+
+            self._kbhit, self._getwch = msvcrt.kbhit, msvcrt.getwch
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
 
-    def _run(self) -> None:
-        import msvcrt
+    def join(self, timeout: float = 0.2) -> None:
+        if self._thread is not None:
+            self._thread.join(timeout)
 
+    def step(self) -> bool:
+        """Bitta tugmani qayta ishlaydi; tugma bo'lmasa False."""
+        if self.paused or not self._kbhit():
+            return False
+        ch = self._getwch()
+        if ch == "\x1b":
+            self.on_esc()
+        elif ch in ("\x00", "\xe0"):
+            self._getwch()  # maxsus tugma (strelka, F-tugmalar) ikkinchi kodi
+        elif ch == "\x08":
+            self.buffer = self.buffer[:-1]
+        elif ch.isprintable():
+            self.buffer += ch
+        return True
+
+    def _run(self) -> None:
         while not self._stop.is_set():
-            if not self.paused and msvcrt.kbhit():
-                ch = msvcrt.getwch()
-                if ch == "\x1b":
-                    self.on_esc()
-                elif ch in ("\x00", "\xe0"):
-                    msvcrt.getwch()
-            else:
+            if not self.step():
                 time.sleep(0.05)
 
 
@@ -464,13 +509,13 @@ class _Input:
             raise EOFError
         return menu.press(line.strip()) or "no"
 
-    async def ask(self, prompt: str) -> str:
+    async def ask(self, prompt: str, default: str = "") -> str:
         if self.session is not None:
             from prompt_toolkit.patch_stdout import patch_stdout
 
             with patch_stdout():
                 print(self._rule())  # kiritish ramkasining yuqori chizig'i (pastki — toolbar tepasida)
-                return await self.session.prompt_async(prompt)
+                return await self.session.prompt_async(prompt, default=default)
         print(prompt, end="", flush=True)
         line = await asyncio.to_thread(sys.stdin.readline)
         if line == "":
@@ -506,12 +551,12 @@ async def run_terminal(base: str, session_id: str, home: Path) -> None:
     console = Console()
     renderer = Renderer(console)
     pending_skill = ""
+    typed = [""]  # navbat davomida yozib qo'yilgan matn (keyingi qatorga default)
     ws_ref: list = []  # joriy ulanish: Shift+Tab tugmasi unga `avto` yuboradi
 
     def toggle_auto() -> None:
         if ws_ref:
-            asyncio.get_running_loop().create_task(
-                ws_ref[0].send(json.dumps({"type": "command", "name": "avto", "arg": None})))
+            send_avto(ws_ref[0])
 
     inp = _Input(home, renderer, toggle_auto)
 
@@ -549,17 +594,14 @@ async def run_terminal(base: str, session_id: str, home: Path) -> None:
 
             async def wait_turn():
                 loop = asyncio.get_running_loop()
-
-                def esc() -> None:
-                    loop.call_soon_threadsafe(lambda: asyncio.ensure_future(
-                        ws.send(json.dumps({"type": "command", "name": "stop"}))))
-
-                watcher = EscWatcher(esc)
+                watcher = EscWatcher(lambda: loop.call_soon_threadsafe(send_stop, ws))
                 watcher.start()
                 try:
                     await _wait_turn_inner(watcher)
                 finally:
                     watcher.stop()
+                    await asyncio.to_thread(watcher.join, 0.2)
+                    typed[0] = watcher.buffer
 
             async def _wait_turn_inner(watcher):
                 while True:
@@ -588,7 +630,8 @@ async def run_terminal(base: str, session_id: str, home: Path) -> None:
             try:
                 while True:
                     try:
-                        line = await inp.ask("› ")
+                        line = await inp.ask("› ", typed[0])
+                        typed[0] = ""
                     except KeyboardInterrupt:
                         continue
                     except EOFError:

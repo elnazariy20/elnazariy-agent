@@ -187,7 +187,8 @@ class Agent:
                 messages.append({"role": "system", "content": self.context()})
             trimmed = self.trim(self.history)
             messages += trimmed
-            await emit(Usage(estimate_tokens(trimmed) + self.fixed_tokens, self.settings.num_ctx))
+            # statik prompt fixed ichida; context() xabari esa har qadamda yuboriladi — hisobga olinadi
+            await emit(Usage(estimate_tokens(messages[1:]) + self.fixed_tokens, self.settings.num_ctx))
             text, calls = "", []
             async for chunk in self.llm.chat(messages, self.registry.schemas()):
                 if chunk.thinking:

@@ -1,3 +1,5 @@
+import asyncio
+
 from rich.console import Console
 
 from elnazariy.client.terminal import HELP, Renderer, parse_command
@@ -352,3 +354,45 @@ def test_ensure_utf8_reconfigures_stream():
     ensure_utf8(s)
     assert s.encoding.lower().replace("-", "") == "utf8"
     s.write("⏺ ⎿ ✻ ✦ oʻ")  # UnicodeEncodeError bo'lmasligi kerak
+
+
+def _watcher(keys):
+    from elnazariy.client.terminal import EscWatcher
+
+    keys = list(keys)
+    esc = []
+    w = EscWatcher(lambda: esc.append(1), kbhit=lambda: bool(keys), getwch=lambda: keys.pop(0))
+    return w, esc
+
+
+def test_esc_watcher_buffers_typed_text_and_calls_esc():
+    w, esc = _watcher(["s", "a", "l", "\x08", "o", "\r", "\xe0", "H", "\x1b", "m"])
+    while w.step():
+        pass
+    assert w.buffer == "saom"  # 'l' backspace bilan o'chdi, Enter va strelka e'tiborsiz
+    assert esc == [1]
+
+
+def test_esc_watcher_paused_does_not_consume():
+    w, _ = _watcher(["x"])
+    w.paused = True
+    assert w.step() is False and w.buffer == ""
+
+
+async def test_send_helpers_send_commands_and_swallow_errors():
+    import json
+
+    from elnazariy.client.terminal import send_avto, send_stop
+
+    sent = []
+
+    class WS:
+        async def send(self, data):
+            sent.append(json.loads(data))
+            if len(sent) == 2:
+                raise ConnectionError("closed")
+
+    send_avto(WS())
+    send_stop(WS())
+    await asyncio.sleep(0.05)
+    assert [m["name"] for m in sent] == ["avto", "stop"] and all(m["type"] == "command" for m in sent)

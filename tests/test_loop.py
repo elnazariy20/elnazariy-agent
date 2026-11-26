@@ -237,3 +237,13 @@ async def test_usage_event_emitted_each_step(settings, ws, registry):
     assert all(u.limit == 8000 and u.tokens >= 1000 for u in usages)
     assert usages[1].tokens > usages[0].tokens  # tarix o'sdi
     assert events[0].type == "usage" and usages[0].to_json()["type"] == "usage"
+
+
+async def test_usage_includes_context_message(settings, ws, registry):
+    llm = FakeLLM([say("Tayyor ok")])
+    a = make_agent(settings, ws, llm, registry)
+    b = make_agent(settings, ws, FakeLLM([say("Tayyor ok")]), registry)
+    b.context = lambda: "X" * 3000
+    ua = next(e for e in await run(a, "salom") if e.type == "usage")
+    ub = next(e for e in await run(b, "salom") if e.type == "usage")
+    assert ub.tokens - ua.tokens >= 900

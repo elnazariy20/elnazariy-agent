@@ -40,3 +40,14 @@ Interactive `elnazariy terminal` not launched (would block).
 ## Concerns
 - EscWatcher swallows keystrokes typed while the model is working (kbhit/getwch cannot peek); Windows only.
 - Esc/Shift+Tab/ruler not exercised in a real TTY here.
+
+## Fix round 1
+- I1: EscWatcher now buffers typed printable chars (backspace edits, Enter/control ignored, \x00/\xe0 prefix consumes the
+  second code), injectable kbhit/getwch, `step()` testable; buffer passed as `default=` to the next `prompt_async`.
+- stop(): `join(0.2)` via `asyncio.to_thread` in wait_turn finally.
+- send_avto/send_stop module-level helpers (task refs kept, done-callback swallows ConnectionClosed-type errors);
+  used by Shift+Tab and Esc.
+- Usage estimate now `estimate_tokens(messages[1:]) + fixed` (includes context() message).
+- Tests added: esc buffering, paused no-consume, send helpers (incl. send error), usage includes context.
+- Run: `pytest tests/test_terminal.py tests/test_loop.py` -> 55 passed; tests/test_server.py 42 passed.
+  Ruff: no new violations (counts lower than baseline); LF verified (0 CR).
