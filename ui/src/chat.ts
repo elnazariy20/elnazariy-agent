@@ -18,9 +18,10 @@ export interface ChatState {
   auto: boolean;
   model: string;
   seq: number;
+  usage: { tokens: number; limit: number } | null;
 }
 
-export const initialChat: ChatState = { items: [], busy: false, todo: [], auto: false, model: "", seq: 0 };
+export const initialChat: ChatState = { items: [], busy: false, todo: [], auto: false, model: "", seq: 0, usage: null };
 
 export type ChatAction = ServerEvent | { type: "local_decided"; id: string; allow: boolean } | { type: "reset" };
 
@@ -117,6 +118,8 @@ export function chatReducer(state: ChatState, ev: ChatAction): ChatState {
     }
     case "error":
       return { ...push({ kind: "error", text: ev.message }, closeStream(state.items)), busy: false };
+    case "usage":
+      return { ...state, usage: { tokens: ev.tokens, limit: ev.limit } };
     case "settings":
       return { ...state, auto: ev.auto_approve, model: ev.model };
     default:

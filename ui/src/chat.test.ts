@@ -112,3 +112,12 @@ describe("approval danger", () => {
     expect(t.items[0]).toMatchObject({ danger: false });
   });
 });
+
+describe("usage", () => {
+  it("usage hodisasi kontekst holatini saqlaydi, reset tozalaydi", () => {
+    const s = chatReducer(initialChat, { type: "usage", tokens: 1200, limit: 8192 });
+    expect(s.usage).toEqual({ tokens: 1200, limit: 8192 });
+    expect(initialChat.usage).toBeNull();
+    expect(chatReducer(s, { type: "reset" }).usage).toBeNull();
+  });
+});

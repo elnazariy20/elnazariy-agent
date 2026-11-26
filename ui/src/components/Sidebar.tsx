@@ -1,9 +1,25 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { baseName } from "../api";
 import type { Session } from "../types";
 import { Icon, type IconName } from "./Icon";
 
 const SOURCE_ICON: Record<string, IconName | undefined> = { terminal: "terminal", jarvis: "mic" };
+
+export type GroupLabel = "Bugun" | "Kecha" | "Shu hafta" | "Oldinroq";
+
+/** Suhbatlarni mahalliy kun chegarasi boʻyicha guruhlaydi (updated_at — sekund; now — Date yoki ms). */
+export function groupSessions(sessions: Session[], now: Date | number): { label: GroupLabel; items: Session[] }[] {
+  const n = new Date(now);
+  const today = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
+  const yesterday = new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1).getTime();
+  const monday = new Date(n.getFullYear(), n.getMonth(), n.getDate() - ((n.getDay() + 6) % 7)).getTime();
+  const out: Record<GroupLabel, Session[]> = { "Bugun": [], "Kecha": [], "Shu hafta": [], "Oldinroq": [] };
+  for (const s of sessions) {
+    const t = s.updated_at * 1000;
+    out[t >= today ? "Bugun" : t >= yesterday ? "Kecha" : t >= monday ? "Shu hafta" : "Oldinroq"].push(s);
+  }
+  return (Object.keys(out) as GroupLabel[]).filter((l) => out[l].length).map((label) => ({ label, items: out[label] }));
+}
 
 interface Props {
   sessions: Session[];
@@ -36,17 +52,22 @@ export function Sidebar(p: Props) {
       <button onClick={p.onOpenFolder}><Icon name="folderOpen" /> Papka ochish</button>
       <div className="search"><Icon name="search" size={14} /><input type="search" placeholder="Suhbatlarni qidirish…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       <ul id="sessions">
-        {shown.map((s) => (
-          <li
-            key={s.id}
-            className={s.id === p.currentId ? "active" : ""}
-            onClick={() => p.onSelect(s.id)}
-            onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, s }); }}
-            title={s.workspace}
-          >
-            <div className="t">{s.title}</div>
-            <div className="s">{SOURCE_ICON[s.source] && <Icon name={SOURCE_ICON[s.source]!} size={12} />}<Icon name="folder" size={12} /> {baseName(s.workspace)}</div>
-          </li>
+        {groupSessions(shown, Date.now()).map((g) => (
+          <Fragment key={g.label}>
+            <li className="group-label" role="presentation">{g.label}</li>
+            {g.items.map((s) => (
+              <li
+                key={s.id}
+                className={s.id === p.currentId ? "active" : ""}
+                onClick={() => p.onSelect(s.id)}
+                onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, s }); }}
+                title={s.workspace}
+              >
+                <div className="t">{s.title}</div>
+                <div className="s">{SOURCE_ICON[s.source] && <Icon name={SOURCE_ICON[s.source]!} size={12} />}<Icon name="folder" size={12} /> {baseName(s.workspace)}</div>
+              </li>
+            ))}
+          </Fragment>
         ))}
         {shown.length === 0 && <li className="empty muted">Suhbat yoʻq</li>}
       </ul>

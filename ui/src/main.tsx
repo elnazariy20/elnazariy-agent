@@ -5,14 +5,16 @@ import "./styles.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { applyTheme, loadTheme } from "./theme";
 
-// kod ranglari tizim mavzusiga mos (yorug'/qorong'i)
-for (const [css, media] of [[hljsDark, "(prefers-color-scheme: dark)"], [hljsLight, "(prefers-color-scheme: light)"]]) {
+// kod ranglari mavzuga mos (yorug'/qorong'i); media ni applyTheme boshqaradi
+for (const [css, kind] of [[hljsDark, "dark"], [hljsLight, "light"]]) {
   const style = document.createElement("style");
-  style.media = media;
+  style.dataset.hljs = kind;
   style.textContent = css;
   document.head.append(style);
 }
+applyTheme(loadTheme());
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

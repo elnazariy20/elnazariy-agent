@@ -1,7 +1,8 @@
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Item } from "../chat";
 import { toSafeHtml } from "../markdown";
 import type { TodoItem } from "../types";
+import { DiffView } from "./DiffView";
 import { Icon, type IconName, fileIcon } from "./Icon";
 
 const Markdown = memo(function Markdown({ text }: { text: string }) {
@@ -27,6 +28,7 @@ function ToolCard({ item, onOpenFile }: { item: Extract<Item, { kind: "tool" }>;
           <span className="name">{item.name}</span>
           <span className="args">{argsSummary(item.args)}</span>
         </summary>
+        <DiffView name={item.name} args={item.args} />
         {item.output !== undefined && <pre>{item.output}</pre>}
       </details>
       {!!item.files?.length && (
@@ -85,6 +87,8 @@ interface Props {
   onDecide: (id: string, allow: boolean, always: boolean) => void;
   onOpenFile: (f: string) => void;
   speaker?: Speaker;
+  busy?: boolean;
+  onRetry?: () => void;
 }
 
 function SpeakButton({ k, text, sp }: { k: string; text: string; sp: Speaker }) {
@@ -95,7 +99,24 @@ function SpeakButton({ k, text, sp }: { k: string; text: string; sp: Speaker }) 
   );
 }
 
-export function ChatView({ items, onDecide, onOpenFile, speaker }: Props) {
+function CopyButton({ text }: { text: string }) {
+  const [done, setDone] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setDone(true);
+      setTimeout(() => setDone(false), 1500);
+    } catch { /* clipboard ruxsat bermadi */ }
+  };
+  return (
+    <button className="ghost act" title="Nusxa olish" onClick={copy}>
+      <Icon name={done ? "check" : "copy"} size={14} /> {done ? "Nusxalandi" : "Nusxa olish"}
+    </button>
+  );
+}
+
+export function ChatView({ items, onDecide, onOpenFile, speaker, busy, onRetry }: Props) {
+  const lastAssistant = items.map((i) => i.kind).lastIndexOf("assistant");
   const ref = useRef<HTMLElement>(null);
   const stick = useRef(true);
 
@@ -114,7 +135,7 @@ export function ChatView({ items, onDecide, onOpenFile, speaker }: Props) {
       }}
     >
       <div id="messages">
-        {items.map((it) => {
+        {items.map((it, idx) => {
           switch (it.kind) {
             case "user":
               return (
@@ -137,7 +158,15 @@ export function ChatView({ items, onDecide, onOpenFile, speaker }: Props) {
               return (
                 <div key={it.key} className="msg assistant">
                   <Markdown text={it.text} />
-                  {speaker?.available && !it.streaming && it.text.trim() && <SpeakButton k={String(it.key)} text={it.text} sp={speaker} />}
+                  {!it.streaming && it.text.trim() && (
+                    <div className="actions">
+                      {speaker?.available && <SpeakButton k={String(it.key)} text={it.text} sp={speaker} />}
+                      <CopyButton text={it.text} />
+                      {idx === lastAssistant && !busy && onRetry && (
+                        <button className="ghost act" title="Oxirgi savolni qayta yuborish" onClick={onRetry}><Icon name="refresh" size={14} /> Qayta soʻrash</button>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             case "tool":

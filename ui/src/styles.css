@@ -6,8 +6,16 @@
   --font: "Segoe UI", system-ui, -apple-system, sans-serif;
   --mono: "Cascadia Code", Consolas, "Courier New", monospace;
 }
+/* Mavzu: :root = qorongʻi (standart); "system" da data-theme yoʻq va tizim sozlamasi hal qiladi */
+:root[data-theme=dark] { color-scheme: dark; }
+:root[data-theme=light] {
+  color-scheme: light;
+  --bg: #ffffff; --panel: #f6f7f9; --panel2: #eef0f4; --border: #dde1e7;
+  --text: #1d2129; --muted: #667085; --user: #eef0ff; --code: #f6f8fa;
+}
 @media (prefers-color-scheme: light) {
-  :root {
+  :root:not([data-theme]) {
+    color-scheme: light;
     --bg: #ffffff; --panel: #f6f7f9; --panel2: #eef0f4; --border: #dde1e7;
     --text: #1d2129; --muted: #667085; --user: #eef0ff; --code: #f6f8fa;
   }
@@ -212,3 +220,60 @@ button.speak { color: var(--muted); }
 .reminders { position: absolute; top: 52px; right: 16px; z-index: 20; display: flex; flex-direction: column; gap: 8px; max-width: 380px; }
 .reminder { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px;
   background: var(--panel2); border: 1px solid var(--warn); border-radius: var(--radius); box-shadow: 0 6px 20px rgba(0,0,0,.3); }
+
+/* ---------- guruhlar, amallar, oʻlchagich ---------- */
+#sessions li.group-label { cursor: default; font-size: 11px; text-transform: uppercase; letter-spacing: .06em;
+  color: var(--muted); padding: 10px 10px 4px; margin: 0; }
+#sessions li.group-label:hover { background: transparent; }
+.iconbtn { width: 30px; height: 30px; padding: 0; color: var(--muted); }
+.iconbtn:hover { color: var(--text); }
+.gauge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ok); cursor: default; }
+.gauge.warn { color: var(--warn); }
+.gauge.crit { color: var(--err); }
+.gauge .pct { color: var(--muted); font-variant-numeric: tabular-nums; }
+.msg.assistant .actions { display: flex; align-items: center; gap: 4px; margin-top: 2px; min-height: 28px; }
+.msg.assistant .actions .act { font-size: 12px; padding: 2px 8px; color: var(--muted); opacity: 0; transition: opacity .12s; }
+.msg.assistant:hover .actions .act, .msg.assistant .actions .act:focus-visible { opacity: 1; }
+.msg.assistant .actions .act:hover { color: var(--text); }
+
+/* ---------- diff ---------- */
+.diff { border-top: 1px solid var(--border); font: 12.5px/1.45 var(--mono); max-height: 420px; overflow: auto; }
+.diff .dl { display: flex; white-space: pre-wrap; word-break: break-all; padding: 0 12px 0 0; }
+.diff .op { width: 24px; flex-shrink: 0; text-align: center; color: var(--muted); user-select: none; }
+.diff .add { background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.diff .add .op { color: var(--ok); }
+.diff .del { background: color-mix(in srgb, var(--err) 16%, transparent); }
+.diff .del .op { color: var(--err); }
+.diff .more { color: var(--muted); padding: 3px 12px; }
+
+/* ---------- oldindan koʻrish paneli ---------- */
+#preview { width: 380px; flex-shrink: 0; background: var(--panel); border-left: 1px solid var(--border);
+  display: flex; flex-direction: column; min-width: 0; }
+#preview header { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+#preview .pname { flex: 1; font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#preview .pbody { flex: 1; overflow: auto; padding: 12px; }
+#preview img { max-width: 100%; border-radius: 8px; }
+#preview .ptext { margin: 0; font: 12.5px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
+#preview .sheets { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+#preview .sheets button { padding: 3px 9px; font-size: 12.5px; }
+#preview .sheets button.active { background: var(--accent2); border-color: var(--accent2); color: #fff; }
+#preview .ptable { overflow: auto; }
+#preview table { border-collapse: collapse; font-size: 12.5px; }
+#preview th, #preview td { border: 1px solid var(--border); padding: 3px 8px; white-space: nowrap; text-align: left; }
+#preview th { background: var(--panel2); }
+
+/* ---------- Ctrl+K palitra ---------- */
+.palette-overlay { align-items: flex-start; padding-top: 12vh; }
+.palette { width: min(620px, 92vw); background: var(--bg); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: 0 16px 48px rgba(0,0,0,.45); overflow: hidden; display: flex; flex-direction: column; max-height: 70vh; }
+.palette-input { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); color: var(--muted); }
+.palette-input input { flex: 1; background: transparent; border: 0; outline: none; color: var(--text); font: inherit; font-size: 16px; }
+.palette kbd { font: 11px var(--mono); border: 1px solid var(--border); border-radius: 5px; padding: 1px 6px; color: var(--muted); }
+.palette ul { list-style: none; margin: 0; padding: 6px; overflow-y: auto; }
+.palette li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+.palette li.on { background: var(--panel2); box-shadow: inset 3px 0 var(--accent); }
+.palette li.empty { cursor: default; }
+.palette .pl { white-space: nowrap; }
+.palette .ph { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.palette .pl + .pg { margin-left: auto; }
+.palette .pg { font-size: 11px; color: var(--muted); flex-shrink: 0; }

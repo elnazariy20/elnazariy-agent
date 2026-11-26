@@ -34,7 +34,8 @@ export type ServerEvent =
   | { type: "todo"; items: TodoItem[] }
   | { type: "done"; text: string }
   | { type: "error"; message: string }
-  | { type: "settings"; auto_approve: boolean; model: string };
+  | { type: "settings"; auto_approve: boolean; model: string }
+  | { type: "usage"; tokens: number; limit: number };
 
 export type GlobalEvent =
   | { type: "session_created"; session: Session }

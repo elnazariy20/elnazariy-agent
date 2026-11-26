@@ -3,10 +3,14 @@ import { api, desktop, joinPath, uploadFile, wsUrl } from "./api";
 import { chatReducer, initialChat } from "./chat";
 import { ChatView, TodoPanel } from "./components/ChatView";
 import { type Attachment, Composer } from "./components/Composer";
+import { ContextGauge } from "./components/ContextGauge";
 import { Dialog, type DialogRequest } from "./components/Dialog";
+import { Palette, type PaletteItem } from "./components/Palette";
+import { Preview } from "./components/Preview";
 import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import type { GlobalEvent, ServerEvent, Session, SkillInfo } from "./types";
+import { applyTheme, loadTheme, nextTheme, themeLabel, type Theme } from "./theme";
 import { useMic, useSpeaker } from "./voice";
 import { Icon } from "./components/Icon";
 
@@ -39,6 +43,10 @@ export function App() {
     showError,
   );
   const speaker = useSpeaker(showError);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [previewPath, setPreviewPath] = useState<string | null>(null);
+  const [theme, setTheme] = useState<Theme>(loadTheme);
+  useEffect(() => { applyTheme(theme); }, [theme]);
   const [reminders, setReminders] = useState<{ id: string; text: string; late: boolean }[]>([]);
 
   const ask = (title: string, text?: string, value: string | null = "") =>
@@ -231,6 +239,33 @@ export function App() {
   };
 
   useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((o) => !o);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  useEffect(() => { setPreviewPath(null); }, [current?.id]);
+
+  const paletteItems: PaletteItem[] = [
+    { id: "c:yangi", label: "Yangi suhbat", group: "Buyruqlar", icon: "plus", run: () => { newSession(); } },
+    { id: "c:papka", label: "Papka ochish", group: "Buyruqlar", icon: "folderOpen", run: () => { openFolder(); } },
+    { id: "c:sozlamalar", label: "Sozlamalar", group: "Buyruqlar", icon: "settings", run: () => setSettingsOpen(true) },
+    { id: "c:avto", label: `Avto rejim: ${chat.auto ? "oʻchirish" : "yoqish"}`, group: "Buyruqlar", icon: "zap",
+      run: () => { if (current) send({ type: "command", name: "avto", arg: !chat.auto }); } },
+    { id: "c:mavzu", label: `Mavzu: ${themeLabel(theme)} → ${themeLabel(nextTheme(theme))}`, group: "Buyruqlar",
+      icon: theme === "dark" ? "moon" : theme === "light" ? "sun" : "monitor", run: () => setTheme(nextTheme(theme)) },
+    { id: "c:qaytarish", label: "Qaytarish (oxirgi oʻzgarishlarni)", hint: "undo_changes", group: "Buyruqlar", icon: "undo",
+      run: () => { if (current) send({ type: "user", text: "Oxirgi oʻzgarishlarni qaytar (undo_changes asbobidan foydalan).", files: [] }); } },
+    ...sessions.map((s): PaletteItem => ({ id: `s:${s.id}`, label: s.title, hint: s.workspace, group: "Suhbatlar", icon: "folder", run: () => { select(s.id); } })),
+    ...skills.map((k): PaletteItem => ({ id: `k:${k.name}`, label: k.name, hint: k.description, group: "Skilllar", icon: "cpu",
+      run: () => setInject((p) => ({ text: `/${k.name} `, n: (p?.n ?? 0) + 1 })) })),
+  ];
+
+  useEffect(() => {
     document.title = current ? `${current.title} — Elnazariy` : "Elnazariy";
   }, [current]);
 
@@ -270,7 +305,12 @@ export function App() {
             {current ? <><Icon name="folder" size={14} /> {current.workspace}</> : "—"}
           </button>
           <span className="spacer" />
+          <ContextGauge usage={chat.usage} />
           <span className="pill"><Icon name="cpu" size={13} /> {chat.model || "model"}</span>
+          <button className="ghost iconbtn" onClick={() => setTheme(nextTheme(theme))} title={`Mavzu: ${themeLabel(theme)} (almashtirish)`}>
+            <Icon name={theme === "dark" ? "moon" : theme === "light" ? "sun" : "monitor"} size={15} />
+          </button>
+          <button className="ghost iconbtn" onClick={() => setPaletteOpen(true)} title="Palitra (Ctrl+K)"><Icon name="search" size={15} /></button>
           <label className="switch" title={mic.ttsAvailable ? "Ovozli suhbat: gapirganingiz oʻzi yuboriladi, javob ovozda oʻqiladi" : "Ovozli javob moduli oʻrnatilmagan"}>
             <input type="checkbox" checked={voiceMode} onChange={(e) => setVoiceMode(e.target.checked)} />
             <span><Icon name="voice" size={14} /> Ovozli</span>
@@ -286,7 +326,9 @@ export function App() {
           <ChatView
             items={chat.items}
             onDecide={(id, allow, always) => { send({ type: "approve", id, allow, always }); dispatch({ type: "local_decided", id, allow }); }}
-            onOpenFile={openFile}
+            onOpenFile={setPreviewPath}
+            busy={chat.busy}
+            onRetry={() => send({ type: "command", name: "retry" })}
             speaker={{ available: mic.ttsAvailable, playing: speaker.playing, loading: speaker.loading, speak: speaker.speak }}
           />
         ) : (
@@ -323,6 +365,10 @@ export function App() {
         />
       </main>
 
+      {current && previewPath && (
+        <Preview sid={current.id} path={previewPath} onClose={() => setPreviewPath(null)} onOpenExternal={openFile} />
+      )}
+      {paletteOpen && <Palette items={paletteItems} onClose={() => setPaletteOpen(false)} />}
       {settingsOpen && (
         <Settings
           home={home}
