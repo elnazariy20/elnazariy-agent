@@ -42,13 +42,15 @@ def zip_create(ctx, paths: list[str], out_path: str) -> ToolResult:
     return ToolResult(True, f"ZIP yaratildi: {rel(out, ctx.workspace)} ({n} fayl){extra}")
 
 
-def _risky_resolved(t: Path, ws_root: Path) -> bool:
-    """Aniqlangan nishon yoʻlida .git / __pycache__ qismi yoki kod fayli kengaytmasi bormi."""
+def _risky_resolved(t: Path, base: Path) -> bool:
+    """Aniqlangan nishon: ochish papkasiga nisbatan toʻliq tekshiruv; mutlaq yoʻlda faqat .git/__pycache__ qismlari
+    (mutlaq yoʻldagi «C:» va 8.3 «VICTUS~1» kabi qismlar xavf emas)."""
     try:
-        rest = t.relative_to(ws_root)
+        rest = t.relative_to(base)
     except ValueError:
-        rest = t  # ish stoli ichida: butun yoʻl tekshiriladi
-    return risky_entry(rest.as_posix())
+        return True
+    parts = [p.rstrip(". ").lower() for p in t.parts]
+    return risky_entry(rest.as_posix()) or ".git" in parts or "__pycache__" in parts
 
 
 def _through_link(base: Path, name: str) -> bool:
@@ -84,7 +86,6 @@ def zip_extract(ctx, path: str, dest: str = ".") -> ToolResult:
         if sum(i.file_size for i in infos) > MAX_TOTAL:
             return ToolResult(False, "Ochilgan hajm 2 GB dan oshadi — rad etildi")
         targets = []
-        ws_root = Path(ctx.workspace).resolve()
         for i in infos:
             if _bad_name(i.filename):
                 return ToolResult(False, f"Xavfli yoʻl: {i.filename!r} — butun arxiv rad etildi")
@@ -98,7 +99,7 @@ def zip_extract(ctx, path: str, dest: str = ".") -> ToolResult:
                 return ToolResult(False, f"Yozuv ruxsat etilgan joydan tashqarida: {i.filename!r} — arxiv rad etildi")
             if not _inside(t, base):
                 return ToolResult(False, f"Yozuv papkadan tashqarida: {i.filename!r} — arxiv rad etildi")
-            if _risky_resolved(t, ws_root) or _through_link(base, i.filename):
+            if _risky_resolved(t, base) or _through_link(base, i.filename):
                 return ToolResult(False, f"Xavfli yoʻl (.git, __pycache__, kod fayli yoki havola orqali): "
                                          f"{i.filename!r} — butun arxiv rad etildi")
             targets.append((i, t))

@@ -80,7 +80,7 @@ def trim_history(history: list[dict], budget: int) -> list[dict]:
     if total > budget and cur_tools:
         m = out[cur_tools[-1]]
         content = m.get("content") or ""
-        keep = max(MIN_KEEP_CHARS, len(content) - int((total - budget) * CHARS_PER_TOKEN))
+        keep = max(MIN_KEEP_CHARS, len(content) - int((total - budget) * CHARS_PER_TOKEN) - len(TRUNC_NOTE))
         if keep < len(content):
             m["content"] = content[:keep] + TRUNC_NOTE
     return out

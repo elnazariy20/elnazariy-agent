@@ -177,3 +177,24 @@ def test_zip_extract_refuses_junction_parent(ctx):
     res = archive.zip_extract(ctx, "j.zip", "dest")
     assert not res.ok
     assert not (real / "a.txt").exists()
+
+
+def test_zip_extract_to_desktop_ok_and_still_refuses_dotgit(settings, tmp_path, monkeypatch):
+    desk = tmp_path / "VICTUS~1" / "Desktop"
+    desk.mkdir(parents=True)
+    monkeypatch.setenv("ELNAZARIY_DESKTOP", str(desk))
+    ws = tmp_path / "ws"
+    ws.mkdir()
+
+    async def approve(name, summary):
+        return True
+
+    c = ToolContext(settings=settings, workspace=ws, session_id="s", approve=approve, emit=None)
+    with zipfile.ZipFile(ws / "d.zip", "w") as z:
+        z.writestr("docs/a.txt", "x")
+    res = archive.zip_extract(c, "d.zip", str(desk / "out"))
+    assert res.ok, res.output
+    assert (desk / "out" / "docs" / "a.txt").read_text(encoding="utf-8") == "x"
+    with zipfile.ZipFile(ws / "g.zip", "w") as z:
+        z.writestr(".git/hooks/x", "x")
+    assert not archive.zip_extract(c, "g.zip", str(desk / "out2")).ok
