@@ -28,6 +28,10 @@ RULES = [
     "Faylni oʻzgartirishdan oldin uni oʻqi, keyin natijani tekshir.",
     "Bag yoki zaiflik izlashda avval lint va security_scan, keyin kodni oʻqib tasdiqla.",
     "Bilmasang — bilmayman de, uydirma.",
+    ("Real vaqt maʼlumoti (valyuta kursi, ob-havo, yangiliklar, narxlar) sende yoʻq — „bilmayman, internet yoʻq“ de, "
+     "hech qanday taxminiy son AYTMA."),
+    "Fakt (tarix, geografiya, shaxslar) soʻralsa — avval wiki_search; topilmasa ishonchsizligingni ayt.",
+    "Internetga ulanish yoki dastur oʻrnatish (pip, winget) — faqat foydalanuvchi aniq soʻrasa.",
     "Oʻchirish faqat delete_path bilan (Savatga tushadi). Nimani oʻchirish aniq boʻlmasa («uni oʻchir», oldin hech "
     "narsa tilga olinmagan) — oʻchirma, soʻra.",
 ]

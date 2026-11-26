@@ -194,3 +194,28 @@ async def test_load_skill_tool(call):
     assert r.ok and "data_profile" in r.output
     r2 = await call("load_skill", name="yoq-skill")
     assert not r2.ok and "excel-tahlil" in r2.output
+
+
+def test_rules_forbid_realtime_guessing(settings):
+    p = build_static_prompt([])
+    assert "Real vaqt maʼlumoti (valyuta kursi, ob-havo, yangiliklar, narxlar) sende yoʻq — „bilmayman, internet yoʻq“ de, hech qanday taxminiy son AYTMA." in p
+    assert "Fakt (tarix, geografiya, shaxslar) soʻralsa — avval wiki_search; topilmasa ishonchsizligingni ayt." in p
+    assert "Internetga ulanish yoki dastur oʻrnatish (pip, winget) — faqat foydalanuvchi aniq soʻrasa." in p
+
+
+def test_eval_cases_are_well_formed():
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("run_evals", Path(__file__).parent.parent / "evals" / "run_evals.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["run_evals"] = mod  # @dataclass modul nomini sys.modules dan izlaydi
+    spec.loader.exec_module(mod)
+    ids = [c[0] for c in mod.CASES]
+    assert len(ids) == len(set(ids))
+    assert {"noaniq", "internet", "disk", "qoshish", "sana", "ortacha"} <= set(ids)
+    for cid, q, prepare, check in mod.CASES:
+        assert isinstance(q, (str, list)) and q, cid
+        assert callable(check) and (prepare is None or callable(prepare)), cid
+    assert len({c[0]: c[1] for c in mod.CASES}["qoshish"]) == 2

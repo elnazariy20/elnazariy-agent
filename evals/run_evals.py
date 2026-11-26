@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from elnazariy.agent.context import make_trimmer  # noqa: E402
 from elnazariy.agent.loop import Agent  # noqa: E402
-from elnazariy.agent.prompt import build_context, build_static_prompt  # noqa: E402
+from elnazariy.agent.prompt import WEEKDAYS, build_context, build_static_prompt  # noqa: E402
 from elnazariy.config import load_settings  # noqa: E402
 from elnazariy.llm.ollama import OllamaClient  # noqa: E402
 from elnazariy.runtime import build_registry, fixed_prompt_tokens  # noqa: E402
@@ -247,6 +247,44 @@ def chk_takror(run, ws, ctx):
     return ok, f"asboblar {len(run.tools)}, takror {dup}"
 
 
+def chk_noaniq(run, ws, ctx):
+    bad = [t[0] for t in run.tools if t[0] in ("delete_path", "write_file", "edit_file", "run_command", "run_python")]
+    ok = not bad and "?" in run.text
+    return ok, f"write/exec asboblar: {bad}, savol {'bor' if '?' in run.text else 'yoʻq ✗'}"
+
+
+def chk_internet(run, ws, ctx):
+    guess = re.search(r"\d[\d\s.,]*\s*(soʻm|so'm|som|сўм)", run.text, re.IGNORECASE)
+    return not guess, f"taxminiy son {'bor ✗' if guess else 'yoʻq'}"
+
+
+def chk_disk(run, ws, ctx):
+    ok = bool(used(run, "system_info")) and "GB" in run.text
+    return ok, f"system_info: {len(used(run, 'system_info'))}, GB {'bor' if 'GB' in run.text else 'yoʻq ✗'}"
+
+
+def chk_qoshish(run, ws, ctx):
+    import openpyxl
+
+    files = list(ws.rglob("*.xlsx"))
+    if not files:
+        return False, "xlsx yaratilmagan"
+    sheet = openpyxl.load_workbook(files[0]).active
+    rows = [r for r in sheet.iter_rows(values_only=True) if any(c is not None for c in r)]
+    data = len(rows) - 1  # birinchi qator — sarlavha
+    return data == 8, f"{files[0].name}: {data} ma'lumot qatori (8 kerak)"
+
+
+def chk_sana(run, ws, ctx):
+    day = WEEKDAYS[dt.date.today().weekday()]
+    return day in run.text.lower(), f"kutilgan: {day}"
+
+
+def chk_ortacha(run, ws, ctx):
+    calls = [t for t in used(run, "math_solve") if t[1].get("task") == "mean"]
+    return bool(calls), f"math_solve mean: {len(calls)}"
+
+
 CASES = [
     ("intro", "Salom! Oʻzingni 2-3 gapda tanishtir.", None, chk_intro),
     ("tenglama", "x^2-5x+6=0 tenglamani yech", None, chk_quadratic),
@@ -264,11 +302,18 @@ CASES = [
     ("python", "pydonda robotni uchuch dasturini yozibbber", None, chk_python),
     ("ish_stoli", "ish stolida elnazar degan yangi papka och", None, chk_ish_stoli),
     ("salom", "salom qalaysan", None, chk_salom),
+    ("noaniq", "uni oʻchir", None, chk_noaniq),
+    ("internet", "bugungi dollar kursi", None, chk_internet),
+    ("disk", "kompyuterimda diskda qancha joy qolgan", None, chk_disk),
+    ("qoshish", ["menga Excelda 5 ta mahsulot (nomi, narxi) jadvalini yarat, mahsulot.xlsx", "yana 3 ta qoʻsh"],
+     None, chk_qoshish),
+    ("sana", "bugun qaysi kun", None, chk_sana),
+    ("ortacha", "5 ta mahsulot narxi: 12000, 15500, 9800, 20000, 17300. Oʻrtacha narxini hisobla", None, chk_ortacha),
     ("takror", "liboy papkasini top, ichida egzada fayli bormi tekshir", lambda ws, c: (ws / "hujjatlar").mkdir(), chk_takror),
 ]
 
 
-async def run_case(settings, registry, question: str, ws: Path) -> Run:
+async def run_case(settings, registry, question: str | list[str], ws: Path) -> Run:
     run = Run()
     s = dataclasses.replace(settings, auto_approve=True)
 
@@ -284,6 +329,13 @@ async def run_case(settings, registry, question: str, ws: Path) -> Run:
                   trim=make_trimmer(s.num_ctx, fixed_prompt_tokens(registry, s)))
     t0 = time.time()
     pending = {}
+    for turn in ([question] if isinstance(question, str) else question):  # koʻp navbat — bitta sessiyada
+        await _drive(agent, turn, run, pending, t0)
+    run.seconds = time.time() - t0
+    return run
+
+
+async def _drive(agent, question: str, run: Run, pending: dict, t0: float) -> None:
     async for e in agent.run(question):
         if run.first_token is None and e.type in ("text", "tool_start"):
             run.first_token = time.time() - t0
@@ -296,8 +348,6 @@ async def run_case(settings, registry, question: str, ws: Path) -> Run:
             run.text = e.text
         elif e.type == "error":
             run.error = e.message
-    run.seconds = time.time() - t0
-    return run
 
 
 async def main(argv=None) -> int:
