@@ -203,6 +203,11 @@ def test_rules_forbid_realtime_guessing(settings):
     assert "Internetga ulanish yoki dastur oʻrnatish (pip, winget) — faqat foydalanuvchi aniq soʻrasa." in p
 
 
+def test_tool_guide_tells_to_call_wiki_search_first(settings):
+    p = build_static_prompt([])
+    assert "AVVAL wiki_search ni chaqir" in p
+
+
 def test_eval_cases_are_well_formed():
     import importlib.util
     import sys

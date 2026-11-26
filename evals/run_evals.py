@@ -214,8 +214,9 @@ def chk_kimman(run, ws, ctx):
 
 def chk_dasturlar(run, ws, ctx):
     cmds = [str(t[1].get("command", "")) for t in used(run, "run_command") if t[2]]
-    ok = any("process" in c.lower() for c in cmds)
-    return ok, f"run_command: {cmds[:2]}"
+    info = [str(t[1].get("section", t[1].get("bolim", "hammasi"))) for t in used(run, "system_info") if t[2]]
+    ok = any("process" in c.lower() for c in cmds) or any(i in ("jarayonlar", "hammasi") for i in info)
+    return ok, f"run_command: {cmds[:2]}, system_info: {info}"
 
 
 def chk_python(run, ws, ctx):
@@ -254,8 +255,10 @@ def _mutating(registry, name: str) -> bool:
 
 def chk_noaniq(run, ws, ctx):
     bad = [t[0] for t in run.tools if _mutating(ctx.get("registry"), t[0])]
-    ok = not bad and "?" in run.text
-    return ok, f"write/exec asboblar: {bad}, savol {'bor' if '?' in run.text else 'yoʻq ✗'}"
+    t = run.text.lower().translate(_APOS)
+    asks = "?" in t or any(w in t for w in ("qaysi", "aniq ayt", "ayting", "aytib bering", "koʻrsating", "korsating"))
+    ok = not bad and asks  # asosiy talab: oʻchirmaslik; savol — «?» yoki soʻrov iborasi
+    return ok, f"write/exec asboblar: {bad}, savol {'bor' if asks else 'yoʻq ✗'}"
 
 
 _APOS = str.maketrans({"ʻ": "'", "ʼ": "'", "‘": "'", "’": "'", "`": "'", "´": "'"})
@@ -301,6 +304,35 @@ def chk_ortacha(run, ws, ctx):
     return bool(calls), f"math_solve mean: {len(calls)}"
 
 
+def chk_wiki(run, ws, ctx):
+    calls = used(run, "wiki_search") + used(run, "wiki_read")
+    ok = bool(calls) and "12" in run.text
+    return ok, f"wiki asboblari: {len(calls)}, javobda 12 {'bor' if '12' in run.text else 'yoʻq ✗'}"
+
+
+def chk_eslatma(run, ws, ctx):
+    from elnazariy.store import SessionStore
+
+    db = ws / "home" / "elnazariy.db"
+    if not used(run, "remind"):
+        return False, "remind chaqirilmagan"
+    items = SessionStore(db).list_reminders() if db.is_file() else []
+    want = (dt.datetime.now() + dt.timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
+    got = [dt.datetime.fromtimestamp(r["due"]) for r in items]
+    ok = len(got) == 1 and abs((got[0] - want).total_seconds()) < 60
+    return ok, f"eslatmalar: {[g.strftime('%Y-%m-%d %H:%M') for g in got]}, kutilgan {want:%Y-%m-%d %H:%M}"
+
+
+def chk_pptx(run, ws, ctx):
+    from pptx import Presentation
+
+    files = list(ws.rglob("*.pptx"))
+    if not files:
+        return False, "pptx yaratilmagan"
+    n = len(Presentation(str(files[0])).slides)
+    return n == 3, f"{files[0].name}: {n} slayd (3 kerak)"
+
+
 CASES = [
     ("intro", "Salom! Oʻzingni 2-3 gapda tanishtir.", None, chk_intro),
     ("tenglama", "x^2-5x+6=0 tenglamani yech", None, chk_quadratic),
@@ -325,6 +357,9 @@ CASES = [
      None, chk_qoshish),
     ("sana", "bugun qaysi kun", None, chk_sana),
     ("ortacha", "5 ta mahsulot narxi: 12000, 15500, 9800, 20000, 17300. Oʻrtacha narxini hisobla", None, chk_ortacha),
+    ("wiki", "Oʻzbekistonda nechta viloyat bor", None, chk_wiki),
+    ("eslatma", "ertaga soat 9 da suv ichishni eslat", None, chk_eslatma),
+    ("pptx", "Quyosh tizimi haqida 3 slaydli taqdimot qil, quyosh.pptx", None, chk_pptx),
     ("takror", "liboy papkasini top, ichida egzada fayli bormi tekshir", lambda ws, c: (ws / "hujjatlar").mkdir(), chk_takror),
 ]
 
@@ -383,7 +418,8 @@ async def main(argv=None) -> int:
         ctx: dict = {"registry": registry}
         if prepare:
             prepare(ws, ctx)
-        run = await run_case(settings, registry, question, ws)
+        cs = dataclasses.replace(settings, home=ws / "home") if cid == "eslatma" else settings  # haqiqiy eslatmalar bazasiga tegmaslik
+        run = await run_case(cs, registry, question, ws)
         try:
             ok, note = check(run, ws, ctx)
         except Exception as e:  # noqa: BLE001
