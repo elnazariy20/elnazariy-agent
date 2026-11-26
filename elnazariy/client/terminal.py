@@ -615,7 +615,7 @@ async def run_terminal(base: str, session_id: str, home: Path) -> None:
                     if msg["type"] == "approval":
                         watcher.paused = True  # menyu o'z tugmalarini o'qiydi
                         try:
-                            res = await inp.choose_approval(bool(msg.get("danger")))
+                            res = await inp.choose_approval(bool(msg.get("danger") or msg.get("no_always")))
                         except (EOFError, KeyboardInterrupt):
                             res = "no"
                         finally:

@@ -201,6 +201,9 @@ class Runtime:
         return {"type": "settings", "auto_approve": self.settings.auto_approve, "model": self.settings.model}
 
 
+NO_ALWAYS_TOOLS = frozenset({"delete_path", "git_undo_file"})  # har safar alohida ruxsat: «doim» berilmaydi
+
+
 class Hub:
     def __init__(self, settings: Settings, store: SessionStore, agent_factory):
         self.settings = settings
@@ -252,7 +255,7 @@ class Hub:
             if not rt.clients:  # hech kim ko'rmayapti — xavfli amal rad etiladi
                 return False
             danger = summary.startswith(DANGER_PREFIX)
-            if tool in rt.always and not danger:
+            if tool in rt.always and not danger and tool not in NO_ALWAYS_TOOLS:
                 return True
             aid = uuid.uuid4().hex[:10]
             if danger:
@@ -261,7 +264,7 @@ class Hub:
             rt.approvals[aid] = fut
             rt.approval_tools[aid] = tool
             try:
-                request = ApprovalRequest(aid, tool, summary, danger)
+                request = ApprovalRequest(aid, tool, summary, danger, tool in NO_ALWAYS_TOOLS)
                 if emit is not None:
                     await emit(request)
                 else:
@@ -686,7 +689,7 @@ def create_app(settings: Settings, store: SessionStore, agent_factory, registry=
                     if fut and not fut.done():
                         allow = bool(msg.get("allow"))
                         tool = rt.approval_tools.get(aid)
-                        if allow and msg.get("always") is True and aid not in rt.dangerous and tool:
+                        if allow and msg.get("always") is True and aid not in rt.dangerous and tool and tool not in NO_ALWAYS_TOOLS:
                             rt.always.add(tool)
                         fut.set_result(allow)
                 elif kind == "command":

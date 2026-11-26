@@ -111,6 +111,11 @@ describe("approval danger", () => {
     const t = chatReducer(initialChat, { type: "approval", id: "a3", tool: "write_file", summary: "y" });
     expect(t.items[0]).toMatchObject({ danger: false });
   });
+
+  it("no_always maydoni noAlways sifatida saqlanadi", () => {
+    const s = chatReducer(initialChat, { type: "approval", id: "a4", tool: "delete_path", summary: "x", no_always: true });
+    expect(s.items[0]).toMatchObject({ kind: "approval", noAlways: true });
+  });
 });
 
 describe("usage", () => {

@@ -396,3 +396,9 @@ async def test_send_helpers_send_commands_and_swallow_errors():
     send_stop(WS())
     await asyncio.sleep(0.05)
     assert [m["name"] for m in sent] == ["avto", "stop"] and all(m["type"] == "command" for m in sent)
+
+
+def test_terminal_hides_always_option_when_not_allowed():
+    from elnazariy.client.terminal import ApprovalMenu
+
+    assert [k for k, _ in ApprovalMenu(True).options] == ["yes", "no"]

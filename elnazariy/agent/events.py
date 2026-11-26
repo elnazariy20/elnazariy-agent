@@ -51,6 +51,7 @@ class ApprovalRequest(Event):
     tool: str
     summary: str
     danger: bool = False
+    no_always: bool = False  # «shu suhbatda doim» taklif qilinmaydi (qaytarib boʻlmaydigan/halokatli asboblar)
 
 
 @dataclass

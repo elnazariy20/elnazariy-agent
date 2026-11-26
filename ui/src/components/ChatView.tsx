@@ -52,7 +52,7 @@ function Approval({ item, onDecide }: { item: Extract<Item, { kind: "approval" }
         {item.decided === null ? (
           <>
             <button className="primary" onClick={() => onDecide(item.id, true, false)}><Icon name="check" /> Ruxsat</button>
-            {!item.danger && <button onClick={() => onDecide(item.id, true, true)}><Icon name="zap" /> Shu suhbatda doim</button>}
+            {!item.danger && !item.noAlways && <button onClick={() => onDecide(item.id, true, true)}><Icon name="zap" /> Shu suhbatda doim</button>}
             <button className="danger" onClick={() => onDecide(item.id, false, false)}><Icon name="x" /> Rad etish</button>
           </>
         ) : (

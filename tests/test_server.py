@@ -777,3 +777,28 @@ def test_retry_skips_nudge_after_restart(env, ws_dir):
     assert [m["content"] for m in store.messages(sid) if m["role"] == "user"] == ["asl savol"]
     sent = [m["content"] for m in llm.requests[-1][0]]
     assert RETRY_UZ not in sent and "english" not in sent
+
+
+def test_always_never_granted_for_delete_path(env, ws_dir):
+    from elnazariy.tools import trash
+
+    client, store, llm = env
+    inner = client.app
+    while not hasattr(inner, "state"):  # GuardMiddleware qatlamlarini ochish
+        inner = inner.app
+    inner.state.registry.add(trash.delete_path)  # mavjud boʻlmagan yoʻl: haqiqiy Savatga tegilmaydi
+    llm.script += [call_tool("delete_path", {"paths": ["yoq1.txt"]}), say("bir"),
+                   call_tool("delete_path", {"paths": ["yoq2.txt"]}), say("ikki")]
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    with client.websocket_connect(f"/ws/{sid}") as a:
+        a.receive_json()
+        a.send_json({"type": "user", "text": "oʻchir"})
+        ap = collect_until(a, end_types=("approval",))[-1]
+        assert ap["no_always"] is True
+        a.send_json({"type": "approve", "id": ap["id"], "allow": True, "always": True})
+        collect_until(a)
+        a.send_json({"type": "user", "text": "yana"})
+        msgs = collect_until(a, end_types=("approval", "done"))
+        assert msgs[-1]["type"] == "approval"  # «doim» eʼtiborga olinmadi
+        a.send_json({"type": "approve", "id": msgs[-1]["id"], "allow": False})
+        collect_until(a)
