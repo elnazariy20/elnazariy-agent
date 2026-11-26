@@ -121,7 +121,14 @@ def _stats(task: str, expr: str) -> dict:
     """Aniq statistika: sonlar sympy.Rational (oʻnli kasr satrdan aniq oʻqiladi)."""
     import sympy as sp
 
-    tokens = [t for t in re.split(r"[,;\s]+", expr.strip()) if t]
+    text = expr.strip()
+    words = text.split()
+    if ";" in text:  # ';' ajratgich boʻlsa vergul — oʻnli kasr belgisi: «0,5; 1,5»
+        tokens = [t.replace(",", ".") for t in re.split(r"[;\s]+", text) if t]
+    elif len(words) > 1 and all(re.fullmatch(r"[-+]?\d+(,\d+)?", w) for w in words):
+        tokens = [w.replace(",", ".") for w in words]  # «0,5 1,5 2,5» — boʻsh joy bilan ajratilgan oʻnli kasrlar
+    else:
+        tokens = [t for t in re.split(r"[,;\s]+", text) if t]
     if not tokens:
         raise MathInputError("sonlar roʻyxati boʻsh")
     nums = []
@@ -268,7 +275,7 @@ def compute(task: str, expr: str, var: str = "x", point: str | None = None, orde
     "apart, diff (order), integrate (point='a,b' aniq), limit (point='0','0+','oo'), series (order), "
     "sum (point='1,oo'), dsolve (f(x).diff(x)+f(x)=0), evaluate (digits), "
     "matrix_det/inv/eigen/rank/rref ([[1,2],[3,4]]), factorint, isprime, "
-    "mean/median/mode/stdev/variance (expr='2 4 4 5'; tanlanma n-1), pstdev/pvariance. "
+    "mean/median/mode/stdev/variance (expr='2 4 4 5'; kasr: 0.5 yoki «0,5; 1,5»; tanlanma n-1), pstdev/pvariance. "
     "Yozuv: x^2, 2x, sqrt(), exp(), log(), pi, E, oo.",
     risk="read",
     params={

@@ -248,3 +248,11 @@ def test_stats_rejects_non_numbers():
     assert not compute("mean", "1, abc, 3")["ok"]
     assert not compute("mean", "")["ok"]
     assert not compute("stdev", "5")["ok"]
+
+
+def test_stats_decimal_comma_with_space_or_semicolon_separators():
+    assert ok("mean", "0,5; 1,5") == "1"
+    assert ok("mean", "0,5 1,5 2,5") == "3/2"
+    assert ok("mean", "1,5;2,5;3,5") == "5/2"
+    assert ok("mean", "1, 2, 3") == "2"  # vergul-ajratgich eskicha ishlaydi
+    assert ok("mean", "2 4 4 5") == "15/4"
