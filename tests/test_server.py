@@ -3,12 +3,11 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from elnazariy.agent.loop import Agent
 from elnazariy.runtime import build_registry
 from elnazariy.server.app import create_app
 from elnazariy.store import SessionStore
 from elnazariy.tools import files
-from elnazariy.tools.registry import Registry, ToolContext, collect_tools
+from elnazariy.tools.registry import Registry, collect_tools
 from tests.fakes import FakeLLM, call_tool, say
 
 HOST = {"host": "127.0.0.1:8765"}

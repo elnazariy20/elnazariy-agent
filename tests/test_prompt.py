@@ -4,7 +4,7 @@ import pytest
 
 from elnazariy.agent.context import estimate_tokens, trim_history
 from elnazariy.agent.prompt import RULES, build_context, build_static_prompt
-from elnazariy.skills import Skill, builtin_skills_dir, load_skills, skill_dirs
+from elnazariy.skills import Skill, builtin_skills_dir, load_skills
 from elnazariy.tools import memory as memory_mod
 from elnazariy.tools import skills_tool
 from elnazariy.tools.registry import Registry, ToolContext, collect_tools

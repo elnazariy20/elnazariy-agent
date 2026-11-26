@@ -2,7 +2,14 @@ import asyncio
 
 import pytest
 
-from elnazariy.agent.events import ApprovalRequest, Done, Error, TodoUpdate, ToolEnd, ToolStart
+from elnazariy.agent.events import (
+    ApprovalRequest,
+    Done,
+    Error,
+    TodoUpdate,
+    ToolEnd,
+    ToolStart,
+)
 from elnazariy.agent.loop import Agent
 from elnazariy.tools import files, planning
 from elnazariy.tools.registry import Registry, ToolContext, collect_tools, tool

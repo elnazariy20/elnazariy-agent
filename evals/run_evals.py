@@ -6,10 +6,10 @@ Har holat alohida vaqtinchalik papkada, avto-ruxsat bilan ishlaydi. Natija: eval
 from __future__ import annotations
 
 import argparse
-import os
 import asyncio
 import dataclasses
 import datetime as dt
+import os
 import random
 import re
 import shutil
@@ -22,15 +22,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from elnazariy.agent.context import make_trimmer  # noqa: E402
-from elnazariy.agent.loop import Agent  # noqa: E402
-from elnazariy.agent.prompt import WEEKDAYS, build_context, build_static_prompt  # noqa: E402
-from elnazariy.config import load_settings  # noqa: E402
-from elnazariy.llm.ollama import OllamaClient  # noqa: E402
-from elnazariy.runtime import build_registry, fixed_prompt_tokens  # noqa: E402
-from elnazariy.skills import all_skills  # noqa: E402
-from elnazariy.tools.registry import ToolContext  # noqa: E402
-from elnazariy.tools.uzbek import to_latin  # noqa: E402
+from elnazariy.agent.context import make_trimmer
+from elnazariy.agent.loop import Agent
+from elnazariy.agent.prompt import WEEKDAYS, build_context, build_static_prompt
+from elnazariy.config import load_settings
+from elnazariy.llm.ollama import OllamaClient
+from elnazariy.runtime import build_registry, fixed_prompt_tokens
+from elnazariy.skills import all_skills
+from elnazariy.tools.registry import ToolContext
+from elnazariy.tools.uzbek import to_latin
 
 REGIONS = ["Toshkent", "Samarqand", "Buxoro", "Fargʻona", "Xorazm", "Andijon"]
 CALC = '''def ortacha(sonlar):

@@ -12,7 +12,14 @@ import json
 import uuid
 from pathlib import Path
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import (
+    BackgroundTasks,
+    FastAPI,
+    HTTPException,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -256,7 +263,7 @@ class Hub:
                 else:
                     await self.broadcast(rt, request.to_json())
                 return await asyncio.wait_for(fut, APPROVAL_TIMEOUT)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 return False
             finally:
                 rt.approvals.pop(aid, None)
