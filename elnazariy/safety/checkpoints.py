@@ -15,7 +15,6 @@ import filecmp
 import json
 import os
 import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -92,10 +91,16 @@ def _link_info(p: Path) -> dict:
 
 def _make_link(path: Path, info: dict) -> None:
     if info.get("is_junction"):
-        r = subprocess.run(["cmd", "/c", "mklink", "/J", str(path), info["link_target"]],
-                           check=False, capture_output=True, text=True)
-        if r.returncode != 0 or not os.path.lexists(path):
-            raise OSError((r.stderr or r.stdout).strip() or f"mklink kodi {r.returncode}")
+        # tashqi jarayon (cmd.exe) yoʻq: yoʻldagi & | ^ % kabi belgilar buyruq sifatida talqin qilinmaydi
+        try:
+            import _winapi
+
+            create = _winapi.CreateJunction
+        except (ImportError, AttributeError):
+            raise OSError("junction faqat Windows'da yaratiladi") from None
+        create(str(info["link_target"]), str(path))
+        if not os.path.lexists(path):
+            raise OSError("junction yaratilmadi")
     else:
         os.symlink(info["link_target"], path, target_is_directory=bool(info.get("is_dir")))
 
@@ -134,15 +139,22 @@ class CheckpointStore:
         os.replace(tmp, path)
 
     def _turns(self, session_id: str) -> list[dict]:
+        """Navbatlar roʻyxati. Buzuq (JSON/tuzilma xato) — boʻsh deb olinadi; vaqtinchalik oʻqish xatosi
+        (qulf, ruxsat) — OSError koʻtariladi, chaqiruvchi hech narsani oʻchirmaydi."""
         path = self._session(session_id) / "turns.json"
         if not path.exists():
             return []
         try:
-            turns = json.loads(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+        except OSError as e:
+            _log(f"turns.json oʻqilmadi ({path}): {e} — bu safar tegilmaydi")
+            raise
+        try:
+            turns = json.loads(text)
             if not isinstance(turns, list):
                 raise TypeError("roʻyxat emas")
             turns = [t for t in turns if isinstance(t, dict) and isinstance(t.get("turn"), str)]
-        except (OSError, ValueError, TypeError) as e:
+        except (ValueError, TypeError) as e:
             _log(f"buzuq turns.json ({path}): {e} — boʻsh deb olinadi")
             return []
         return [t for t in turns if (self._session(session_id) / t["turn"]).is_dir()]
@@ -437,7 +449,10 @@ class CheckpointStore:
             for sess in self.root.iterdir():
                 if not sess.is_dir():
                     continue
-                turns = self._turns(sess.name)
+                try:
+                    turns = self._turns(sess.name)
+                except OSError:
+                    continue  # vaqtinchalik xato: bu sessiya keyingi safar tozalanadi
                 listed = {t["turn"] for t in turns}
                 for d in sess.iterdir():
                     if d.is_dir() and d.name not in listed and not _rmtree(d):
@@ -459,4 +474,7 @@ class CheckpointStore:
                     total -= rec["bytes"]
                     removed.setdefault(sess, set()).add(rec["turn"])
             for sess, gone in removed.items():
-                self._save_turns(sess, [t for t in self._turns(sess) if t["turn"] not in gone])
+                try:
+                    self._save_turns(sess, [t for t in self._turns(sess) if t["turn"] not in gone])
+                except OSError as e:
+                    _log(f"turns.json yangilanmadi ({sess}): {e}")

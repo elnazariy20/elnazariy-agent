@@ -493,3 +493,64 @@ async def test_delegate_reuses_parent_turn(settings, ws, bin_):
     assert (ws / "a.txt").exists() and (ws / "b.txt").exists()
     turns = [p for p in (settings.home / "checkpoints" / "s").iterdir() if p.is_dir()]
     assert len(turns) == 1
+
+
+# ---------------- Fix round 2: cmd.exe yoʻq, vaqtinchalik oʻqish xatosi ----------------
+
+
+@win_only
+def test_junction_recreated_without_shell_metachar_injection(store, ws, tmp_path, bin_, monkeypatch):
+    target = tmp_path / "a&b^c"
+    target.mkdir()
+    link = ws / "j&x^y"
+    from elnazariy.safety import checkpoints
+
+    checkpoints._make_link(link, {"link_target": str(target), "is_junction": True, "is_dir": True})
+    store.snapshot_link("s", "t1", link)
+    os.rmdir(link)
+
+    def no_process(*a, **k):
+        pytest.fail("jarayon ishga tushirilmasligi kerak")
+
+    monkeypatch.setattr(subprocess, "run", no_process)
+    monkeypatch.setattr(subprocess, "Popen", no_process)
+    lines = store.undo("s", workspace=ws)
+    assert link.is_junction() and os.path.samefile(link, target), lines
+    assert not (ws / "x^y").exists() and not list(tmp_path.glob("b^c*"))
+    os.rmdir(link)
+
+
+def test_checkpoints_module_has_no_cmd():
+    from elnazariy.safety import checkpoints
+
+    src = Path(checkpoints.__file__).read_text(encoding="utf-8")
+    assert "subprocess" not in src and "mklink" not in src
+
+
+def test_transient_turns_read_error_is_not_corruption(store, ws, monkeypatch, capsys):
+    f = ws / "a.txt"
+    f.write_text("x", encoding="utf-8")
+    store.snapshot("s", "t1", f)
+    real = Path.read_text
+
+    def flaky(self, *a, **k):
+        if self.name == "turns.json":
+            raise PermissionError("sharing violation")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", flaky)
+    store.prune()
+    monkeypatch.setattr(Path, "read_text", real)
+    assert (store.root / "s" / "t1").is_dir()  # checkpoint yoʻqolmadi
+    assert "turns.json" in capsys.readouterr().err
+    assert [t["turn"] for t in store._turns("s")] == ["t1"]
+
+
+def test_invalid_structure_turns_json_is_corrupt(store, ws, capsys):
+    f = ws / "a.txt"
+    f.write_text("x", encoding="utf-8")
+    store.snapshot("s", "t1", f)
+    (store.root / "s" / "turns.json").write_text('{"a": 1}', encoding="utf-8")
+    store.prune()
+    assert not (store.root / "s" / "t1").exists()
+    assert "buzuq" in capsys.readouterr().err
