@@ -472,3 +472,82 @@ def test_build_registry_has_all_builtin_tools(settings):
                 "index_folder", "search_docs", "view_image", "pdf_read", "pdf_page_image",
                 "git_status", "git_diff", "git_log", "git_commit", "git_undo_file"}
     assert expected <= names
+
+
+
+def test_always_skips_next_approval_same_tool(env, ws_dir):
+    client, store, llm = env
+    llm.script += [call_tool("write_file", {"path": "a1.txt", "content": "x"}), say("bir"),
+                   call_tool("write_file", {"path": "a2.txt", "content": "y"}), say("ikki")]
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    with client.websocket_connect(f"/ws/{sid}") as a:
+        a.receive_json()
+        a.send_json({"type": "user", "text": "yoz"})
+        ap = collect_until(a, end_types=("approval",))[-1]
+        assert ap["danger"] is False
+        a.send_json({"type": "approve", "id": ap["id"], "allow": True, "always": True})
+        collect_until(a)
+        a.send_json({"type": "user", "text": "yana"})
+        msgs = collect_until(a)
+    assert "approval" not in [m["type"] for m in msgs]
+    assert (ws_dir / "a2.txt").read_text(encoding="utf-8") == "y"
+
+
+def test_always_ignored_for_danger(env, ws_dir):
+    client, store, llm = env
+    (ws_dir / ".git").mkdir()
+    llm.script += [call_tool("write_file", {"path": ".git/h1", "content": "x"}), say("bir"),
+                   call_tool("write_file", {"path": ".git/h2", "content": "x"}), say("ikki")]
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    with client.websocket_connect(f"/ws/{sid}") as a:
+        a.receive_json()
+        a.send_json({"type": "user", "text": "yoz"})
+        ap = collect_until(a, end_types=("approval",))[-1]
+        assert ap["danger"] is True
+        a.send_json({"type": "approve", "id": ap["id"], "allow": True, "always": True})
+        collect_until(a)
+        a.send_json({"type": "user", "text": "yana"})
+        msgs = collect_until(a, end_types=("approval", "done"))
+        assert msgs[-1]["type"] == "approval" and msgs[-1]["danger"] is True
+        a.send_json({"type": "approve", "id": msgs[-1]["id"], "allow": False})
+        collect_until(a)
+
+
+def test_danger_does_not_register_always_for_safe_calls(env, ws_dir):
+    client, store, llm = env
+    (ws_dir / ".git").mkdir()
+    llm.script += [call_tool("write_file", {"path": ".git/h1", "content": "x"}), say("bir"),
+                   call_tool("write_file", {"path": "ok.txt", "content": "x"}), say("ikki")]
+    sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    with client.websocket_connect(f"/ws/{sid}") as a:
+        a.receive_json()
+        a.send_json({"type": "user", "text": "yoz"})
+        ap = collect_until(a, end_types=("approval",))[-1]
+        a.send_json({"type": "approve", "id": ap["id"], "allow": True, "always": True})
+        collect_until(a)
+        a.send_json({"type": "user", "text": "yana"})
+        msgs = collect_until(a, end_types=("approval", "done"))
+        assert msgs[-1]["type"] == "approval" and msgs[-1]["danger"] is False
+        a.send_json({"type": "approve", "id": msgs[-1]["id"], "allow": False})
+        collect_until(a)
+
+
+def test_always_is_per_session(env, ws_dir):
+    client, store, llm = env
+    llm.script += [call_tool("write_file", {"path": "s1.txt", "content": "x"}), say("bir"),
+                   call_tool("write_file", {"path": "s2.txt", "content": "y"}), say("ikki")]
+    s1 = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    s2 = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+    with client.websocket_connect(f"/ws/{s1}") as a:
+        a.receive_json()
+        a.send_json({"type": "user", "text": "yoz"})
+        ap = collect_until(a, end_types=("approval",))[-1]
+        a.send_json({"type": "approve", "id": ap["id"], "allow": True, "always": True})
+        collect_until(a)
+    with client.websocket_connect(f"/ws/{s2}") as b:
+        b.receive_json()
+        b.send_json({"type": "user", "text": "yoz"})
+        msgs = collect_until(b, end_types=("approval", "done"))
+        assert msgs[-1]["type"] == "approval"
+        b.send_json({"type": "approve", "id": msgs[-1]["id"], "allow": False})
+        collect_until(b)

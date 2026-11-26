@@ -83,6 +83,7 @@ details.tool pre { margin: 0; padding: 10px 12px; border-top: 1px solid var(--bo
 
 .approval { border: 1px solid var(--warn); border-radius: 10px; padding: 10px 12px; margin: 8px 0;
   background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.approval.danger { border: 2px solid var(--err); background: color-mix(in srgb, var(--err) 10%, transparent); }
 .approval pre { font: 12.5px/1.45 var(--mono); white-space: pre-wrap; max-height: 300px; overflow: auto; margin: 6px 0; }
 .approval .row-end { justify-content: flex-start; }
 

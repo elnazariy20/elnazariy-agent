@@ -50,6 +50,7 @@ class ApprovalRequest(Event):
     id: str
     tool: str
     summary: str
+    danger: bool = False
 
 
 @dataclass

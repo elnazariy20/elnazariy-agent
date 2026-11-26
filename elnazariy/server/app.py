@@ -20,6 +20,7 @@ from elnazariy import __version__
 from elnazariy.agent.events import ApprovalRequest, Done, Error
 from elnazariy.config import Settings
 from elnazariy.runtime import build_registry
+from elnazariy.safety.guard import DANGER_PREFIX
 from elnazariy.skills import all_skills, expand_skill_command
 from elnazariy.store import SessionStore
 
@@ -102,6 +103,9 @@ class Runtime:
         self.task: asyncio.Task | None = None
         self.busy = False
         self.approvals: dict[str, asyncio.Future] = {}
+        self.dangerous: set[str] = set()  # xavfli so'rov id lari — 'doim' ularga berilmaydi
+        self.approval_tools: dict[str, str] = {}
+        self.always: set[str] = set()  # shu suhbatda doim ruxsat berilgan asboblar
 
     def settings_json(self) -> dict:
         return {"type": "settings", "auto_approve": self.settings.auto_approve, "model": self.settings.model}
@@ -153,11 +157,17 @@ class Hub:
             """emit berilsa so'rov agent hodisalar navbatidan o'tadi — tool_start dan keyin keladi (tartib)."""
             if not rt.clients:  # hech kim ko'rmayapti — xavfli amal rad etiladi
                 return False
+            danger = summary.startswith(DANGER_PREFIX)
+            if tool in rt.always and not danger:
+                return True
             aid = uuid.uuid4().hex[:10]
+            if danger:
+                rt.dangerous.add(aid)
             fut = asyncio.get_running_loop().create_future()
             rt.approvals[aid] = fut
+            rt.approval_tools[aid] = tool
             try:
-                request = ApprovalRequest(aid, tool, summary)
+                request = ApprovalRequest(aid, tool, summary, danger)
                 if emit is not None:
                     await emit(request)
                 else:
@@ -167,6 +177,8 @@ class Hub:
                 return False
             finally:
                 rt.approvals.pop(aid, None)
+                rt.dangerous.discard(aid)
+                rt.approval_tools.pop(aid, None)
 
         return approve
 
@@ -503,9 +515,14 @@ def create_app(settings: Settings, store: SessionStore, agent_factory, registry=
                     files = msg.get("files") if isinstance(msg.get("files"), list) else None
                     rt.task = asyncio.create_task(hub.run_turn(rt, text, files))
                 elif kind == "approve":
-                    fut = rt.approvals.get(str(msg.get("id")))
+                    aid = str(msg.get("id"))
+                    fut = rt.approvals.get(aid)
                     if fut and not fut.done():
-                        fut.set_result(bool(msg.get("allow")))
+                        allow = bool(msg.get("allow"))
+                        tool = rt.approval_tools.get(aid)
+                        if allow and msg.get("always") is True and aid not in rt.dangerous and tool:
+                            rt.always.add(tool)
+                        fut.set_result(allow)
                 elif kind == "command":
                     await hub.command(rt, str(msg.get("name")), msg.get("arg"))
         except (WebSocketDisconnect, json.JSONDecodeError):

@@ -103,3 +103,12 @@ describe("chatReducer", () => {
     expect(chatReducer(initialChat, { type: "nimadir" } as any)).toBe(initialChat);
   });
 });
+
+describe("approval danger", () => {
+  it("approval elementi danger maydonini saqlaydi", () => {
+    const s = chatReducer(initialChat, { type: "approval", id: "a2", tool: "run_command", summary: "x", danger: true });
+    expect(s.items[0]).toMatchObject({ kind: "approval", danger: true });
+    const t = chatReducer(initialChat, { type: "approval", id: "a3", tool: "write_file", summary: "y" });
+    expect(t.items[0]).toMatchObject({ danger: false });
+  });
+});

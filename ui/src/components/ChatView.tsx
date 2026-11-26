@@ -40,16 +40,17 @@ function ToolCard({ item, onOpenFile }: { item: Extract<Item, { kind: "tool" }>;
   );
 }
 
-function Approval({ item, onDecide }: { item: Extract<Item, { kind: "approval" }>; onDecide: (id: string, allow: boolean) => void }) {
+function Approval({ item, onDecide }: { item: Extract<Item, { kind: "approval" }>; onDecide: (id: string, allow: boolean, always: boolean) => void }) {
   return (
-    <div className="msg approval">
+    <div className={`msg approval${item.danger ? " danger" : ""}`}>
       <b>Ruxsat soʻralmoqda: {item.tool}</b>
       <pre>{item.summary}</pre>
       <div className="row-start">
         {item.decided === null ? (
           <>
-            <button className="primary" onClick={() => onDecide(item.id, true)}><Icon name="check" /> Ruxsat</button>
-            <button className="danger" onClick={() => onDecide(item.id, false)}><Icon name="x" /> Rad etish</button>
+            <button className="primary" onClick={() => onDecide(item.id, true, false)}><Icon name="check" /> Ruxsat</button>
+            {!item.danger && <button onClick={() => onDecide(item.id, true, true)}><Icon name="zap" /> Shu suhbatda doim</button>}
+            <button className="danger" onClick={() => onDecide(item.id, false, false)}><Icon name="x" /> Rad etish</button>
           </>
         ) : (
           <span className="muted">{item.decided ? <><Icon name="check" /> Ruxsat berildi</> : <><Icon name="x" /> Rad etildi</>}</span>
@@ -81,7 +82,7 @@ export interface Speaker {
 
 interface Props {
   items: Item[];
-  onDecide: (id: string, allow: boolean) => void;
+  onDecide: (id: string, allow: boolean, always: boolean) => void;
   onOpenFile: (f: string) => void;
   speaker?: Speaker;
 }

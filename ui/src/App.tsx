@@ -273,7 +273,7 @@ export function App() {
         {current ? (
           <ChatView
             items={chat.items}
-            onDecide={(id, allow) => { send({ type: "approve", id, allow }); dispatch({ type: "local_decided", id, allow }); }}
+            onDecide={(id, allow, always) => { send({ type: "approve", id, allow, always }); dispatch({ type: "local_decided", id, allow }); }}
             onOpenFile={openFile}
             speaker={{ available: mic.ttsAvailable, playing: speaker.playing, loading: speaker.loading, speak: speaker.speak }}
           />

@@ -8,7 +8,7 @@ export type Item =
       kind: "tool"; key: number; id: string | null; name: string; args: Record<string, unknown>;
       status: "run" | "ok" | "fail"; output?: string; files?: string[];
     }
-  | { kind: "approval"; key: number; id: string; tool: string; summary: string; decided: boolean | null }
+  | { kind: "approval"; key: number; id: string; tool: string; summary: string; danger?: boolean; decided: boolean | null }
   | { kind: "error"; key: number; text: string };
 
 export interface ChatState {
@@ -100,7 +100,7 @@ export function chatReducer(state: ChatState, ev: ChatAction): ChatState {
         ),
       };
     case "approval":
-      return push({ kind: "approval", id: ev.id, tool: ev.tool, summary: ev.summary, decided: null }, closeStream(state.items));
+      return push({ kind: "approval", id: ev.id, tool: ev.tool, summary: ev.summary, danger: !!ev.danger, decided: null }, closeStream(state.items));
     case "local_decided":
       return {
         ...state,

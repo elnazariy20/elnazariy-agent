@@ -6,6 +6,7 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from typing import Literal
 
 import httpx
 from prompt_toolkit.completion import Completer
@@ -29,7 +30,7 @@ Elnazariy — yordam
   /chiqish         chiqish (yoki Ctrl+D)
 @fayl — faylni biriktirish (rasm boʻlsa model koʻradi): masalan  @skrinshot.png bu xato nima?
 Tab — buyruq va fayl nomini toʻldirish. Alt+Enter — yangi qator, Enter — yuborish, Ctrl+C — toʻxtatish.
-Ruxsat soʻralganda: h = ha, y = yoʻq."""
+Ruxsat soʻralganda: 1 — ha, 2 — shu suhbatda doim, 3 — yoʻq; ↑↓ Enter."""
 
 MARK = {"kutilmoqda": "☐", "bajarilmoqda": "◐", "bajarildi": "☑"}
 COMMANDS = ["/yordam", "/yangi", "/avto", "/model", "/skill", "/xotira", "/papka", "/chiqish"]
@@ -40,6 +41,66 @@ def toolbar_text(model: str, workspace: str, auto: bool) -> str:
     folder = Path(workspace).name or workspace
     return (f" {model} · 📁 {folder} · avto: {'yoqilgan' if auto else 'oʻchiq'}"
             " · /yordam · Tab — toʻldirish · Ctrl+C — toʻxtatish")
+
+
+class ApprovalMenu:
+    """Ruxsat menyusining sof holati (chizishsiz): variantlar, tanlov, tugma bosish."""
+
+    def __init__(self, danger: bool):
+        self.options: list[tuple[str, str]] = [("yes", "1. Ha")]
+        if not danger:
+            self.options.append(("always", "2. Ha, shu suhbatda doim"))
+        self.options.append(("no", "3. Yoʻq"))
+        self.index = 0
+
+    def press(self, key: str) -> str | None:
+        """Natija ("yes"/"always"/"no") yoki None (menyu ochiq qoladi)."""
+        if key in ("escape", "c-c"):
+            return "no"
+        if key == "up":
+            self.index = max(0, self.index - 1)
+        elif key == "down":
+            self.index = min(len(self.options) - 1, self.index + 1)
+        elif key == "enter":
+            return self.options[self.index][0]
+        elif key in ("1", "2", "3"):
+            for kind, label in self.options:
+                if label.startswith(key + "."):
+                    return kind
+        return None
+
+    def render(self) -> list[tuple[str, str]]:
+        out: list[tuple[str, str]] = []
+        for i, (_, label) in enumerate(self.options):
+            sel = i == self.index
+            out.append(("reverse bold" if sel else "", ("› " if sel else "  ") + label + "\n"))
+        return out
+
+
+async def choose_approval(danger: bool) -> Literal["yes", "always", "no"]:
+    """Inline menyu: ↑/↓ + Enter, 1/2/3 raqamlar; Esc/Ctrl+C — rad etish."""
+    from prompt_toolkit import Application
+    from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.layout import Layout, Window
+    from prompt_toolkit.layout.controls import FormattedTextControl
+
+    menu = ApprovalMenu(danger)
+    kb = KeyBindings()
+    for key in ("up", "down", "enter", "1", "2", "3", "escape", "c-c"):
+        @kb.add(key, eager=True)
+        def _(event, key=key):
+            res = menu.press(key)
+            if res is not None:
+                event.app.exit(result=res)
+
+    header = "Ruxsat berasizmi?\n"
+    control = FormattedTextControl(lambda: [("bold", header)] + menu.render())
+    app = Application(layout=Layout(Window(control, height=len(menu.options) + 1)),
+                      key_bindings=kb, full_screen=False, erase_when_done=True)
+    from prompt_toolkit.patch_stdout import patch_stdout
+
+    with patch_stdout():
+        return await app.run_async()
 
 
 class _Elapsed:
@@ -264,6 +325,16 @@ class _Input:
                 bottom_toolbar=(lambda: toolbar_text(r.model, r.workspace, r.auto)) if r else None,
             )
 
+    async def choose_approval(self, danger: bool) -> str:
+        if self.session is not None:
+            return await choose_approval(danger)
+        menu = ApprovalMenu(danger)
+        print("Ruxsat berasizmi?\n" + "\n".join(label for _, label in menu.options) + "\n> ", end="", flush=True)
+        line = await asyncio.to_thread(sys.stdin.readline)
+        if line == "":
+            raise EOFError
+        return menu.press(line.strip()) or "no"
+
     async def ask(self, prompt: str) -> str:
         if self.session is not None:
             from prompt_toolkit.patch_stdout import patch_stdout
@@ -348,11 +419,11 @@ async def run_terminal(base: str, session_id: str, home: Path) -> None:
                         continue
                     if msg["type"] == "approval":
                         try:
-                            ans = await inp.ask("Ruxsat berasizmi? [h/y]: ")
+                            res = await inp.choose_approval(bool(msg.get("danger")))
                         except (EOFError, KeyboardInterrupt):
-                            ans = "y"
-                        allow = ans.strip().lower() in ("h", "ha")
-                        await ws.send(json.dumps({"type": "approve", "id": msg["id"], "allow": allow}))
+                            res = "no"
+                        await ws.send(json.dumps({"type": "approve", "id": msg["id"],
+                                                  "allow": res != "no", "always": res == "always"}))
                     else:
                         return
 

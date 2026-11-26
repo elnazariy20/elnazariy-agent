@@ -30,7 +30,7 @@ export type ServerEvent =
   | { type: "thinking"; text: string }
   | { type: "tool_start"; id: string; name: string; args: Record<string, unknown> }
   | { type: "tool_end"; id: string; name: string; ok: boolean; output: string; files: string[] }
-  | { type: "approval"; id: string; tool: string; summary: string }
+  | { type: "approval"; id: string; tool: string; summary: string; danger?: boolean }
   | { type: "todo"; items: TodoItem[] }
   | { type: "done"; text: string }
   | { type: "error"; message: string }

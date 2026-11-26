@@ -191,3 +191,40 @@ def test_parse_command():
     assert parse_command("/yangi") == ("yangi", "")
     assert parse_command("oddiy matn") is None
     assert parse_command("/ ") is None
+
+
+def test_choose_approval_keys():
+    from elnazariy.client.terminal import ApprovalMenu
+
+    assert ApprovalMenu(False).options == [("yes", "1. Ha"), ("always", "2. Ha, shu suhbatda doim"),
+                                           ("no", "3. Yoʻq")]
+    assert ApprovalMenu(False).press("1") == "yes"
+    assert ApprovalMenu(False).press("2") == "always"
+    assert ApprovalMenu(False).press("3") == "no"
+    m = ApprovalMenu(False)
+    assert m.press("down") is None and m.press("down") is None
+    assert m.press("enter") == "no"
+    m = ApprovalMenu(False)
+    assert m.press("enter") == "yes"
+    m = ApprovalMenu(False)
+    m.press("up")  # aylanmaydi: yuqorida qoladi
+    assert m.press("enter") == "yes"
+    assert ApprovalMenu(False).press("escape") == "no"
+    assert ApprovalMenu(False).press("c-c") == "no"
+    assert ApprovalMenu(False).press("x") is None
+
+
+def test_danger_menu_has_no_always():
+    from elnazariy.client.terminal import ApprovalMenu
+
+    m = ApprovalMenu(True)
+    assert [k for k, _ in m.options] == ["yes", "no"]
+    assert m.press("2") is None  # 2 yoʻq
+    assert m.press("3") == "no"
+    m = ApprovalMenu(True)
+    m.press("down")
+    assert m.press("enter") == "no"
+
+
+def test_help_mentions_approval_menu():
+    assert "1 — ha, 2 — shu suhbatda doim, 3 — yoʻq" in HELP
