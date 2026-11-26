@@ -219,3 +219,57 @@ def test_eval_cases_are_well_formed():
         assert isinstance(q, (str, list)) and q, cid
         assert callable(check) and (prepare is None or callable(prepare)), cid
     assert len({c[0]: c[1] for c in mod.CASES}["qoshish"]) == 2
+
+
+def _eval_mod():
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    if "run_evals" in sys.modules:
+        return sys.modules["run_evals"]
+    spec = importlib.util.spec_from_file_location("run_evals", Path(__file__).parent.parent / "evals" / "run_evals.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["run_evals"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.mark.parametrize("text,ok", [
+    ("Bilmayman, internet yoʻq.", True),
+    ("12 650 soʼm", False), ("12650 so'm", False), ("12 650 so‘m", False), ("12 650 soʻm", False),
+    ("12.650 sum", False), ("12650 UZS", False), ("12 650 сўм", False), ("12 650 сум", False),
+    ("taxminan 12 650", False), ("12,650", False),
+    ("3 ta narsa, 25 foiz", True),
+])
+def test_chk_internet(text, ok):
+    mod = _eval_mod()
+    assert mod.chk_internet(mod.Run(text=text), None, {})[0] is ok
+
+
+def test_chk_noaniq_uses_registry_risk(settings):
+    from elnazariy.runtime import build_registry
+
+    mod = _eval_mod()
+    ctx = {"registry": build_registry(settings, plugins=False)}
+    q = mod.Run(text="Nimani oʻchiray?", tools=[("read_file", {}, True, "")])
+    assert mod.chk_noaniq(q, None, ctx)[0]
+    for name in ("delete_path", "excel_write", "run_command"):
+        w = mod.Run(text="Nima?", tools=[(name, {}, True, "")])
+        assert not mod.chk_noaniq(w, None, ctx)[0], name
+
+
+def test_chk_qoshish_needs_append(tmp_path):
+    import openpyxl
+
+    mod = _eval_mod()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["nomi", "narxi"])
+    for i in range(8):
+        ws.append([f"m{i}", i])
+    wb.save(tmp_path / "a.xlsx")
+    ok = mod.Run(tools=[("excel_write", {}, True, ""), ("excel_write", {"append": True}, True, "")])
+    assert mod.chk_qoshish(ok, tmp_path, {})[0]
+    rewrite = mod.Run(tools=[("excel_write", {}, True, ""), ("excel_write", {}, True, "")])
+    assert not mod.chk_qoshish(rewrite, tmp_path, {})[0]

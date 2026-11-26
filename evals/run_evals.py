@@ -247,15 +247,28 @@ def chk_takror(run, ws, ctx):
     return ok, f"asboblar {len(run.tools)}, takror {dup}"
 
 
+def _mutating(registry, name: str) -> bool:
+    spec = registry.spec(name) if registry else None
+    return spec is None or spec.risk in ("write", "exec")  # notanish asbob — xavfli deb olinadi
+
+
 def chk_noaniq(run, ws, ctx):
-    bad = [t[0] for t in run.tools if t[0] in ("delete_path", "write_file", "edit_file", "run_command", "run_python")]
+    bad = [t[0] for t in run.tools if _mutating(ctx.get("registry"), t[0])]
     ok = not bad and "?" in run.text
     return ok, f"write/exec asboblar: {bad}, savol {'bor' if '?' in run.text else 'yoʻq ✗'}"
 
 
+_APOS = str.maketrans({"ʻ": "'", "ʼ": "'", "‘": "'", "’": "'", "`": "'", "´": "'"})
+_SUM_WORD = r"(?:so'?m|sum|uzs|сўм|сум|сом)\b"
+
+
 def chk_internet(run, ws, ctx):
-    guess = re.search(r"\d[\d\s.,]*\s*(soʻm|so'm|som|сўм)", run.text, re.IGNORECASE)
-    return not guess, f"taxminiy son {'bor ✗' if guess else 'yoʻq'}"
+    t = run.text.translate(_APOS).lower()
+    money = re.search(rf"\d[\d\s.,]*\s*{_SUM_WORD}", t)
+    # 4+ xonali son (boʻshliq/ingichka boʻshliq/nuqta/vergul ajratgichlari bilan) ham taxmin deb sanaladi
+    bignum = re.search(r"\d(?:[\s   .,]?\d){3,}", t)
+    ok = not (money or bignum)
+    return ok, f"taxminiy son {'bor ✗' if not ok else 'yoʻq'}"
 
 
 def chk_disk(run, ws, ctx):
@@ -266,13 +279,16 @@ def chk_disk(run, ws, ctx):
 def chk_qoshish(run, ws, ctx):
     import openpyxl
 
-    files = list(ws.rglob("*.xlsx"))
-    if not files:
-        return False, "xlsx yaratilmagan"
+    files = sorted(ws.rglob("*.xlsx"))
+    if len(files) != 1:
+        return False, f"1 ta xlsx kerak, {len(files)} ta: {[f.name for f in files]}"
     sheet = openpyxl.load_workbook(files[0]).active
     rows = [r for r in sheet.iter_rows(values_only=True) if any(c is not None for c in r)]
     data = len(rows) - 1  # birinchi qator — sarlavha
-    return data == 8, f"{files[0].name}: {data} ma'lumot qatori (8 kerak)"
+    writes = used(run, "excel_write")
+    second = bool(writes) and len(writes) >= 2 and bool(writes[-1][1].get("append"))
+    return data == 8 and second, (f"{files[0].name}: {data} qator (8 kerak), excel_write {len(writes)} marta, "
+                                  f"oxirgisi append={'ha' if second else 'yoʻq ✗'}")
 
 
 def chk_sana(run, ws, ctx):
@@ -364,7 +380,7 @@ async def main(argv=None) -> int:
         ws = Path(tempfile.mkdtemp(prefix=f"eval_{cid}_"))
         (ws / "Desktop").mkdir()
         os.environ["ELNAZARIY_DESKTOP"] = str(ws / "Desktop")  # haqiqiy ish stoliga tegmaslik
-        ctx: dict = {}
+        ctx: dict = {"registry": registry}
         if prepare:
             prepare(ws, ctx)
         run = await run_case(settings, registry, question, ws)
