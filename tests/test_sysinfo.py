@@ -61,3 +61,25 @@ def test_unknown_section_lists_options(ctx):
 def test_real_call_smoke(ctx):
     res = sysinfo.system_info(ctx, "hammasi")
     assert res.ok and "GB" in res.output
+
+
+def test_window_titles_keep_cyrillic(ctx, monkeypatch):
+    monkeypatch.setattr(sysinfo, "_run", lambda args: "123\tБрауzер — Эдж\n456\tWord")
+    assert sysinfo._window_titles() == {123: "Брауzер — Эдж", 456: "Word"}
+
+
+def test_powershell_forced_utf8(monkeypatch):
+    seen = []
+    monkeypatch.setattr(sysinfo, "_run", lambda args: seen.append(args[-1]))
+    sysinfo._window_titles()
+    sysinfo._wmi_gpu()
+    assert all(c.startswith(sysinfo.UTF8_PS) for c in seen) and len(seen) == 2
+
+
+def test_hammasi_survives_failing_section(ctx, monkeypatch):
+    def boom():
+        raise RuntimeError("x")
+
+    monkeypatch.setitem(sysinfo._PARTS, "gpu", boom)
+    res = sysinfo.system_info(ctx, "hammasi")
+    assert res.ok and "GB" in res.output and "gpu" in res.output

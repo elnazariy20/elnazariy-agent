@@ -18,6 +18,9 @@ TIMEOUT = 10
 NVSMI_DIRS = (r"C:\Windows\System32", r"C:\Program Files\NVIDIA Corporation\NVSMI")
 
 
+UTF8_PS = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+
+
 def _run(args: list[str]) -> str | None:
     """Oynasiz, vaqt chegarali subprocess; xato boʻlsa None."""
     try:
@@ -49,7 +52,7 @@ def _memory() -> str:
 
 def _window_titles() -> dict[int, str]:
     out = _run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                "Get-Process | Where-Object MainWindowTitle | ForEach-Object { \"$($_.Id)`t$($_.MainWindowTitle)\" }"])
+                UTF8_PS + "Get-Process | Where-Object MainWindowTitle | ForEach-Object { \"$($_.Id)`t$($_.MainWindowTitle)\" }"])
     titles: dict[int, str] = {}
     for line in (out or "").splitlines():
         pid, _, title = line.partition("\t")
@@ -93,7 +96,7 @@ def _nvidia_smi() -> str | None:
 
 def _wmi_gpu() -> str | None:
     out = _run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                "Get-CimInstance Win32_VideoController | ForEach-Object { \"$($_.Name)`t$($_.AdapterRAM)\" }"])
+                UTF8_PS + "Get-CimInstance Win32_VideoController | ForEach-Object { \"$($_.Name)`t$($_.AdapterRAM)\" }"])
     lines = []
     for line in (out or "").splitlines():
         name, _, ram = line.partition("\t")
@@ -115,6 +118,13 @@ def _gpu() -> str:
     return "GPU: maʼlumot olib boʻlmadi"
 
 
+def _safe(name: str, fn) -> str:
+    try:
+        return fn()
+    except Exception as e:  # noqa: BLE001 - bitta boʻlim xatosi qolganlarini toʻxtatmasin
+        return f"{name}: olib boʻlmadi ({type(e).__name__})"
+
+
 _PARTS = {"disk": _disk, "xotira": _memory, "jarayonlar": _processes, "gpu": _gpu}
 
 
@@ -128,7 +138,7 @@ _PARTS = {"disk": _disk, "xotira": _memory, "jarayonlar": _processes, "gpu": _gp
 def system_info(ctx, bolim: str = "hammasi") -> ToolResult:
     key = str(bolim or "hammasi").strip().lower()
     if key == "hammasi":
-        return ToolResult(True, "\n\n".join(fn() for fn in _PARTS.values()))
+        return ToolResult(True, "\n\n".join(_safe(n, fn) for n, fn in _PARTS.items()))
     if key not in _PARTS:
         return ToolResult(False, f"Nomaʼlum boʻlim «{bolim}». Mavjudlari: {', '.join(SECTIONS)}")
     return ToolResult(True, _PARTS[key]())
