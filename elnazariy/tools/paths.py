@@ -72,13 +72,18 @@ def resolve_path(p: str, workspace: Path, write: bool) -> Path:
 
 
 def protect_cache(workspace: Path, name: str = ".elnazariy_cache") -> None:
-    """Kesh papkasiga `.gitignore` (*) yozadi: git_commit (add -A) skrinshot/sahifa rasmlarini commitga qoʻshmasin."""
+    """Kesh papkasiga `.gitignore` (*) yozadi: git_commit (add -A) skrinshot/sahifa rasmlarini commitga qoʻshmasin.
+    Havola (symlink/junction) boʻlsa yozilmaydi; fayl O_EXCL bilan yaratiladi (osilib qolgan havola orqali chiqib ketmasin)."""
+    from elnazariy.tools.trash import _is_link
+
     root = Path(workspace) / name
+    gi = root / ".gitignore"
     try:
-        if root.is_dir() and not root.is_symlink():
-            gi = root / ".gitignore"
-            if not gi.exists():
-                gi.write_text("*\n", encoding="utf-8")
+        if not root.is_dir() or _is_link(root) or os.path.lexists(gi):
+            return  # mavjud (yoki havola) — tegilmaydi
+        fd = os.open(gi, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("*"+chr(10))
     except OSError:
         pass
 

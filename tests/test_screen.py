@@ -39,3 +39,19 @@ def test_ocr_missing_tesseract_message(ctx, monkeypatch):
     monkeypatch.setattr(screen, "find_tesseract", lambda: None)
     res = screen.ocr_image(ctx, "a.png")
     assert not res.ok and "winget install" in res.output and "Tesseract" in res.output
+
+
+def test_protect_cache_does_not_follow_dangling_gitignore_symlink(tmp_path, tmp_path_factory):
+    import os
+
+    from elnazariy.tools.paths import protect_cache
+
+    root = tmp_path / ".elnazariy_cache"
+    root.mkdir()
+    outside = tmp_path_factory.mktemp("tashqi") / "yozilmasin.txt"
+    try:
+        os.symlink(outside, root / ".gitignore")
+    except OSError:
+        pytest.skip("symlink yaratishga ruxsat yoʻq")
+    protect_cache(tmp_path)
+    assert not outside.exists()
