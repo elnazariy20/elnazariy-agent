@@ -156,7 +156,7 @@ def git_commit(ctx, message: str, files: list[str] | None = None) -> ToolResult:
 
 @tool(
     "git_undo_file",
-    "Faylni oxirgi commitdagi holatiga QAYTARADI (saqlanmagan oʻzgarishlar yoʻqoladi). Notoʻgʻri tahrirni bekor qilish uchun.",
+    "Faylni oxirgi COMMITdagi holatiga qaytaradi — saqlanmagan oʻzgarishlar yoʻqoladi. FAQAT foydalanuvchi aniq shuni soʻrasa; oddiy «qaytar» uchun undo_changes.",
     risk="write",
     params={"path": "qaytariladigan fayl"},
 )

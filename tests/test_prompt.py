@@ -278,3 +278,19 @@ def test_chk_qoshish_needs_append(tmp_path):
     assert mod.chk_qoshish(ok, tmp_path, {})[0]
     rewrite = mod.Run(tools=[("excel_write", {}, True, ""), ("excel_write", {}, True, "")])
     assert not mod.chk_qoshish(rewrite, tmp_path, {})[0]
+
+
+def test_tool_guide_routes_undo_and_mentions_reminders_and_wiki_read():
+    p = build_static_prompt([])
+    assert "«qaytar» / «bekor qil»" in p and "undo_changes" in p
+    assert "FAQAT foydalanuvchi «oxirgi commitga qaytar»" in p
+    for name in ("remind", "reminders_list", "reminder_cancel", "wiki_read"):
+        assert name in p
+    assert "Fakt, son, shaxs, joy" in p and "Fakt, son, sana" not in p
+
+
+def test_git_undo_file_description_warns():
+    from elnazariy.tools import gittools
+
+    d = gittools.git_undo_file.__tool__.description
+    assert "COMMIT" in d and "undo_changes" in d

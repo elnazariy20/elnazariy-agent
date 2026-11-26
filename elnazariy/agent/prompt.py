@@ -51,9 +51,10 @@ TOOL_GUIDE = """\
 - Ekran: screen_capture→view_image; rasm matni: ocr_image; pptx_write, pdf_export, zip_*
 - Kirill↔lotin: uz_convert, word_convert, excel_convert
 - Kod sifati: lint (bag), security_scan (zaiflik), deps_audit, run_tests
-- Git: git_status, git_diff (tahrirdan keyin tekshir), git_log, git_commit, git_undo_file (notoʻgʻri tahrirni qaytarish)
-- Notoʻgʻri oʻzgarishni qaytarish: undo_changes (oxirgi navbat)
-- Fakt, son, sana, shaxs, joy haqida savol (masalan «nechta viloyat bor»): oʻzing bilsang ham AVVAL wiki_search ni chaqir, javobni topilgan matn bilan tasdiqla
+- Git: git_status, git_diff (tahrirdan keyin tekshir), git_log, git_commit; git_undo_file — FAQAT foydalanuvchi «oxirgi commitga qaytar» deb aniq soʻrasa
+- «qaytar» / «bekor qil» / notoʻgʻri oʻzgarishni qaytarish: undo_changes (oxirgi navbat)
+- Fakt, son, shaxs, joy haqida savol (masalan «nechta viloyat bor»): oʻzing bilsang ham AVVAL wiki_search ni chaqir, javobni topilgan matn bilan tasdiqla
+- Eslatma: remind (vaqt matnini oʻzgartirmay ber), reminders_list, reminder_cancel; wiki_search topgan maqolani toʻliq oʻqish: wiki_read
 - Kompyuter holati (disk, xotira, ochiq dasturlar/oynalar, GPU): system_info — «koʻra olmayman» dema
 - Yoʻllar: nisbiy yoʻl = ish papkasi ichida. Ish stoli yoʻlini FAQAT foydalanuvchi «ish stoli» desa ishlat
 - Buyruqlar: run_command (PowerShell); katta ishni boʻlish: delegate; reja: todo; eslab qolish: remember"""
