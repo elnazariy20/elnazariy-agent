@@ -1027,3 +1027,131 @@ async def test_round4_registry_write_tool_code_artifact_asks(settings, ws):
         res = await r.call("write_file", {"path": path, "content": "x"}, ctx)
         assert not res.ok and asked[-1][1].startswith(DANGER_PREFIX)
     assert calls == []
+
+
+# ================= Fix round 5 =================
+SU = "C:/Users/X/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/x.bat"
+
+
+# 1 (NEW-C3): yozuvchilar qiymat sifatida, nom bo'yicha yozuvchilar, unpacking, duckdb SQL
+@pytest.mark.parametrize("code", [
+    "f=open; f(SU,'w').write('x')", "[open][0](SU,'w')", "x={'o':open}; x['o'](SU,'w')",
+    "def f(o=open): o(SU,'w')", "a,b=open,1; a(SU,'w')", "o = open if 1 else None",
+    "for o in [open]: o(SU,'w')", "o=open; o('.git/config','a')",
+    "import pandas as pd\npd.DataFrame().to_string(SU)", "import pandas as pd\npd.DataFrame().to_string(buf=SU)",
+    "import pandas as pd\npd.Series([1]).to_string(SU)", "import pandas as pd\ndf = pd.DataFrame()\ndf.style.to_string(SU)",
+    "import duckdb\nduckdb.sql(\"select '@echo marker'\").write_csv(SU, header=False)",
+    "import duckdb\nduckdb.sql('select 1').write_parquet(SU)",
+    "import duckdb\ncon = duckdb.connect()\ncon.sql('select 1').write_csv(SU)",
+    "import numpy as np\nnp.zeros(1).dump(SU)", "import numpy as np\nnp.zeros(1).tofile(SU)",
+    "import scipy.sparse as sp\nsp.save_npz(SU, m)", "from scipy.sparse import save_npz\nsave_npz(SU, m)",
+    "import pandas as pd\npd.DataFrame().to_sql('t', con)", "import pandas as pd\npd.DataFrame().to_clipboard()",
+    "import pandas as pd\npd.DataFrame().to_csv(**{'path_or_buf': SU})", "import pandas as pd\npd.DataFrame().to_csv(**kw)",
+    "import pandas as pd\npd.DataFrame().to_csv(*a)",
+    "import pandas as pd\nsave = pd.DataFrame.to_string\nsave(df, SU)",
+    "from pathlib import Path\nm = Path.write_text\nm(Path(SU), 'x')",
+    "import pandas as pd\npd.DataFrame({'a': ['x']}).to_string('.git/config')",
+    "import duckdb\nduckdb.sql(\"SELECT * FROM read_csv('C:/Users/X/secret.csv')\")",
+    "import duckdb\nduckdb.connect().execute(q)", "import duckdb\nduckdb.sql(\"EXPORT DATABASE 'd'\")",
+    "import duckdb\nduckdb.sql(\"ATTACH 'x.db'\")", "import duckdb\nduckdb.sql(\"SET enable_external_access = true\")",
+    "import matplotlib\nmatplotlib.use('WebAgg')", "import matplotlib.pyplot as plt\nplt.switch_backend(b)",
+    "import matplotlib\nmatplotlib.use(b)",
+])
+def test_round5_new_c3_not_ok(code, ws):
+    assert check_python(code.replace("SU", repr(SU)), ws, ws).level != "ok"
+
+
+def test_round5_writer_into_imported_source_asks(ws):
+    (ws / "helper.py").write_text("x = 1\n", encoding="utf-8")
+    assert check_python("import pandas as pd\nimport helper\npd.DataFrame().to_string('helper.py')", ws, ws).level == "ask"
+    assert check_python("import helper\no = open\no('helper.py', 'w')", ws, ws).level == "ask"
+
+
+def test_round5_writer_system_path_blocks(ws):
+    code = "import pandas as pd\npd.DataFrame().to_string('C:/Windows/System32/x.dll')"
+    assert check_python(code, ws, ws).level == "block"
+
+
+@pytest.mark.parametrize("code", [
+    "import pandas as pd\ndf = pd.read_csv('a.csv')\ng = df.groupby('x').sum()\ng.to_csv('out.csv')",
+    "import pandas as pd\ndf = pd.DataFrame({'a': [1]})\nprint(df.to_string())\nprint(df.to_dict())\ns = df.to_json()",
+    "import pandas as pd\ns = pd.to_datetime(pd.Series(['2020-01-01']))\nn = pd.to_numeric(s)",
+    "import json\nwith open('a.json', 'w') as f:\n    json.dump({'a': 1}, f)\nprint(json.dumps({}))",
+    "import csv\nwith open('a.csv', 'w', newline='') as f:\n    w = csv.writer(f)\n    w.writerow([1, 2])",
+    "with open('a.txt', 'w') as f:\n    f.write(str(1))", "print(*[1, 2])", "d = dict(**{'a': 1})",
+    "import matplotlib\nmatplotlib.use('Agg')\nimport matplotlib.pyplot as plt\nplt.plot([1])\nplt.savefig('g.png')",
+    "import duckdb\nprint(duckdb.sql(\"SELECT * FROM read_csv('a.csv')\").fetchall())",
+    "import duckdb\nduckdb.sql('select 1').write_csv('natija.csv')", "import numpy as np\nnp.zeros(2).tofile('a.bin')",
+    "import statistics\nprint(statistics.mean([1, 2]))", "open('out.txt', 'w').write('x')",
+])
+def test_round5_ordinary_ok(code, ws):
+    v = check_python(code, ws, ws)
+    assert v.level == "ok", v.reasons
+
+
+# 2a: git lfs kalitlari va .gitattributes drayverlari
+@pytest.mark.parametrize("cfg", [
+    "[lfs \"extension.x\"]\n\tclean = x\n", "[lfs \"customtransfer.x\"]\n\tpath = x\n",
+    "[lfs]\n\tstandalonetransferagent = x\n", "[lfs]\n\tconcurrenttransfers = 3\n",
+])
+def test_round5_git_lfs_keys_ask(cfg, ws):
+    _gitcfg(ws, cfg)
+    assert check_powershell("git status", ws, ws).level == "ask"
+
+
+def test_round5_git_lfs_url_ok(ws):
+    _gitcfg(ws, CLEAN_CFG + "[lfs]\n\turl = https://x.uz/lfs\n")
+    assert check_powershell("git status", ws, ws).level == "ok"
+
+
+@pytest.mark.parametrize("attrs, level", [
+    ("*.bin filter=evil\n", "ask"), ("*.x diff=evil\n", "ask"), ("*.x merge=evil\n", "ask"),
+    ("*.py diff=python\n*.txt text eol=lf\n", "ok"),
+])
+def test_round5_gitattributes_drivers(attrs, level, ws):
+    _gitcfg(ws, CLEAN_CFG)
+    (ws / ".gitattributes").write_text(attrs, encoding="utf-8")
+    assert check_powershell("git status", ws, ws).level == level
+    (ws / ".gitattributes").unlink()
+    (ws / "sub").mkdir()
+    (ws / "sub" / ".gitattributes").write_text(attrs, encoding="utf-8")
+    assert check_powershell("git status", ws, ws).level == level
+
+
+# 3: unumdorlik — fayl tahlili keshi
+def test_round5_analysis_cache_hit_and_invalidation(ws, monkeypatch):
+    import ast as _ast
+
+    from elnazariy.safety import guard
+
+    (ws / "helper.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    (ws / "main.py").write_text("import helper\nprint(helper.f())\n", encoding="utf-8")
+    assert check_powershell("python main.py", ws, ws).level == "ok"
+    calls = []
+    real = _ast.parse
+
+    def counting(*a, **k):
+        calls.append(1)
+        return real(*a, **k)
+
+    monkeypatch.setattr(guard.ast, "parse", counting)
+    assert check_powershell("python main.py", ws, ws).level == "ok"
+    assert calls == []  # ikkala fayl keshdan
+    (ws / "helper.py").write_text("import os\nos.system(x)\ndef f():\n    return 1\n", encoding="utf-8")
+    assert check_powershell("python main.py", ws, ws).level == "ask"  # o'zgargan fayl qayta tahlil qilindi
+    assert len(calls) == 1
+
+
+def test_round5_pyc_verifier_skipped_when_already_ask(ws, monkeypatch):
+    import importlib.util
+    import py_compile
+
+    from elnazariy.safety import guard
+
+    (ws / "helper.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    py_compile.compile(str(ws / "helper.py"), cfile=importlib.util.cache_from_source(str(ws / "helper.py")))
+    (ws / "main.py").write_text("import helper\nimport os\nos.system(x)\n", encoding="utf-8")
+    called = []
+    monkeypatch.setattr(guard, "_untrusted_pycs", lambda pairs: called.append(pairs) or [])
+    assert check_powershell("python main.py", ws, ws).level == "ask"
+    assert called == []

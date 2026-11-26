@@ -25,6 +25,7 @@ import sys
 import tempfile
 import tomllib
 import unicodedata
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -418,7 +419,8 @@ _GIT_SAFE_KEYS = (
     "branch.*.pushremote", "branch.*.description", "branch.autosetupmerge", "branch.autosetuprebase",
     "user.name", "user.email", "init.defaultbranch", "pull.rebase", "pull.ff", "push.default",
     "push.autosetupremote", "fetch.prune", "merge.ff", "merge.conflictstyle", "diff.renames", "diff.algorithm",
-    "diff.colormoved", "color.*", "gui.*", "gc.*", "pack.*", "rerere.enabled", "rerere.autoupdate", "lfs.*",
+    "diff.colormoved", "color.*", "gui.*", "gc.*", "pack.*", "rerere.enabled", "rerere.autoupdate", "lfs.url",
+    "lfs.fetchinclude", "lfs.fetchexclude",
     "status.*", "advice.*", "log.date", "log.decorate", "log.follow", "log.abbrevcommit", "index.version",
 )
 # aniq xavfli kalitlar (sabab matni uchun; allowlist baribir hammasini ushlaydi)
@@ -428,8 +430,16 @@ _GIT_RISKY_KEYS = (
     "filter.*.clean", "filter.*.smudge", "filter.*.process", "sequence.editor", "remote.*.uploadpack",
     "remote.*.receivepack", "uploadpack.packobjectshook", "credential.helper", "credential.*.helper",
     "gpg.program", "gpg.*.program", "log.showsignature", "difftool.*.cmd", "mergetool.*.cmd",
-    "include.path", "includeif.*.path", "pager.*", "merge.*.driver", "*.textconv",
+    "include.path", "includeif.*.path", "pager.*", "merge.*.driver", "*.textconv", "lfs.extension.*",
+    "lfs.customtransfer.*", "lfs.standalonetransferagent",
 )
+# .gitattributes: o'rnatilgan (konfiguratsiyasiz) drayverlar — tashqi buyruq ishga tushirmaydi
+_GIT_BUILTIN_DIFF = {
+    "ada", "bash", "bibtex", "cpp", "csharp", "css", "dts", "elixir", "fortran", "fountain", "golang", "html",
+    "java", "kotlin", "markdown", "matlab", "objc", "pascal", "perl", "php", "python", "ruby", "rust", "scheme",
+    "tex",
+}
+_GIT_BUILTIN_MERGE = {"text", "binary", "union"}
 # typografik qo'shtirnoq/tirelar — PowerShell 5.1 ularni ASCII kabi qabul qiladi
 _TYPO = str.maketrans({
     "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
@@ -509,6 +519,8 @@ class _Analyzer:
         self.extra_roots: list[Path] = []  # import qidiruv papkalari (pytest rootdir/basedir)
         self.pyc_pairs: list[tuple[Path, Path]] = []  # (manba, __pycache__ kesh) — oxirida tekshiriladi
         self._dircache: dict[str, list[str]] = {}
+        self._fsmemo: dict = {}  # shu tekshiruv davomida fayl tizimi so'rovlari
+        self._lookups: list[tuple] | None = None  # fayl tahlili tayangan fayl tizimi tekshiruvlari (kesh uchun)
 
     def ask(self, reason: str) -> None:
         self.v.add("ask", reason)
@@ -643,7 +655,7 @@ class _Analyzer:
         if self.wrote and self.execs:
             what = ", ".join(dict.fromkeys(self.execs))
             self.ask(f"shu buyruqda fayl yoziladi va kod ishga tushiriladi ({what}) — yozilgan fayl bajarilishi mumkin")
-        if self.pyc_pairs:
+        if self.pyc_pairs and self.v.level == "ok":  # allaqachon ask/block — tekshirish shart emas
             for src, pyc in _untrusted_pycs(self.pyc_pairs):
                 self.ask(f"modul keshi manba bilan mos emas yoki tekshirib boʻlmadi: {pyc} ({src.name})")
         return self.v
@@ -1104,12 +1116,55 @@ class _Analyzer:
                 self.ask(f"{what} faylini oʻqib boʻlmadi: {f}")
                 return
             self._pyc_candidates(f)
-            before = len(self.v.reasons)
+            imports = self._analyze_one(f, text)
+            if imports is not None:
+                queue += self._local_imports(f.parent, imports, f.name)
+
+    def _cache_key(self, f: Path, st, text: str) -> tuple:
+        # mtime bir xil "tik"da qayta yozilsa ham: o'qilgan matnning xeshi ham kalitda
+        return (os.path.normcase(str(_full(f))), st.st_mtime_ns, st.st_size, hash(text), len(text), str(self.ws),
+                str(self.cwd), str(self.home), str(self.desktop), tuple(str(r) for r in self.extra_roots), self.depth)
+
+    def _recheck(self, lookup: tuple) -> bool:
+        kind, name, origin, result = lookup
+        o = Path(origin) if origin is not None else None
+        if kind == "local":
+            return self.local_module(name, o) == result
+        return self._mplrc_hits(o) == result
+
+    def _analyze_one(self, f: Path, text: str) -> list | None:
+        """Bitta fayl tahlili; natija (path, mtime_ns, size, kontekst) bo'yicha keshlanadi."""
+        try:
+            key = self._cache_key(f, f.stat(), text)
+        except OSError:
+            key = None
+        hit = _FILE_CACHE.get(key) if key is not None else None
+        if hit is not None and all(self._recheck(lk) for lk in hit[5]):
+            _FILE_CACHE.move_to_end(key)
+            level, reasons, wrote, execs, imports, _ = hit
+        else:
+            saved_v, saved_wrote, saved_lookups, n_exec = self.v, self.wrote, self._lookups, len(self.execs)
+            self.v, self.wrote, self._lookups = Verdict(), False, []
             box: list = []
-            self.nested(lambda t=text, b=box, o=f.parent: b.append(self.python(t, o)))
-            self.v.reasons[before:] = [f"{f.name}: {r}" for r in self.v.reasons[before:]]
-            if box and box[0] is not None:
-                queue += self._local_imports(f.parent, box[0].imports, f.name)
+            try:
+                self.nested(lambda: box.append(self.python(text, f.parent)))
+            finally:
+                sub, wrote, lookups = self.v, self.wrote, self._lookups
+                self.v, self.wrote, self._lookups = saved_v, saved_wrote, saved_lookups
+            level, reasons = sub.level, [f"{f.name}: {r}" for r in sub.reasons]
+            execs = self.execs[n_exec:]
+            del self.execs[n_exec:]
+            imports = box[0].imports if box and box[0] is not None else None
+            if key is not None:
+                _FILE_CACHE[key] = (level, reasons, wrote, list(execs), imports, lookups)
+                while len(_FILE_CACHE) > _FILE_CACHE_MAX:
+                    _FILE_CACHE.popitem(last=False)
+        self.v.add(level)
+        for r in reasons:
+            self.v.add("ok", r)
+        self.wrote = self.wrote or wrote
+        self.execs += execs
+        return imports
 
     def import_roots(self, origin: Path | None) -> list[Path]:
         """Absolyut import qidiriladigan papkalar (sys.path tartibi): skript papkasi, pytest rootdir/basedir,
@@ -1119,17 +1174,17 @@ class _Analyzer:
         out, seen = [], set()
         for r in roots:
             key = os.path.normcase(str(r))
-            if key not in seen and _inside(_full(r), self.ws):
+            if key not in seen and _inside(self._memo_full(r), self.ws):
                 seen.add(key)
                 out.append(r)
         return out
 
     def local_module(self, name: str, origin: Path | None) -> bool:
         """name — ish papkasidagi modul/paket (tarkibi import yopilmasida tahlil qilinadi)."""
-        for r in self.import_roots(origin):
-            if (r / f"{name}.py").is_file() or (r / name).is_dir():
-                return True
-        return False
+        found = any(self._isfile(r / f"{name}.py") or self._isdir(r / name) for r in self.import_roots(origin))
+        if self._lookups is not None:
+            self._lookups.append(("local", name, str(origin) if origin is not None else None, found))
+        return found
 
     def _local_imports(self, origin: Path | None, imports: list[tuple[str, int, list[str]]],
                        label: str = "kod") -> list[Path]:
@@ -1153,7 +1208,25 @@ class _Analyzer:
                 found = self._resolve_module(r, parts, names)
                 if found:
                     out += found
-        return [x for x in (_full(o) for o in out) if _inside(x, self.ws)]
+        return [x for x in (self._memo_full(o) for o in out) if _inside(x, self.ws)]
+
+    def _memo_full(self, p: Path) -> Path:
+        key = str(p)
+        if key not in self._fsmemo:
+            self._fsmemo[key] = _full(p)
+        return self._fsmemo[key]
+
+    def _isfile(self, p: Path) -> bool:
+        key = "f:" + str(p)
+        if key not in self._fsmemo:
+            self._fsmemo[key] = p.is_file()
+        return self._fsmemo[key]
+
+    def _isdir(self, p: Path) -> bool:
+        key = "d:" + str(p)
+        if key not in self._fsmemo:
+            self._fsmemo[key] = p.is_dir()
+        return self._fsmemo[key]
 
     def _listdir(self, d: Path) -> list[str]:
         key = os.path.normcase(str(d))
@@ -1171,16 +1244,22 @@ class _Analyzer:
             if e == f"{n}.pyc" or (e.startswith(n + ".") and e.endswith((".pyd", ".so", ".dll"))):
                 self.ask(f"kompilyatsiya qilingan modul fayli (tarkibini tahlil qilib boʻlmaydi): {d / e}")
 
+    def _mplrc_hits(self, origin: Path | None) -> list[str]:
+        dirs = {os.path.normcase(str(x)): x for x in (origin, self.cwd) if x is not None}.values()
+        return [str(d / "matplotlibrc") for d in dirs if (d / "matplotlibrc").is_file()]
+
     def matplotlibrc(self, origin: Path | None) -> None:
         """matplotlib import paytida joriy papkadagi matplotlibrc'ni o'qiydi (backend: module://... — import)."""
-        for d in {os.path.normcase(str(x)): x for x in (origin, self.cwd) if x is not None}.values():
-            if (d / "matplotlibrc").is_file():
-                self.ask(f"matplotlibrc fayli (backend/tashqi dastur sozlamasi yuklanadi): {d / 'matplotlibrc'}")
+        hits = self._mplrc_hits(origin)
+        if self._lookups is not None:
+            self._lookups.append(("mplrc", "", str(origin) if origin is not None else None, hits))
+        for h in hits:
+            self.ask(f"matplotlibrc fayli (backend/tashqi dastur sozlamasi yuklanadi): {h}")
 
     def _pyc_candidates(self, f: Path) -> None:
         """f uchun __pycache__ keshlari — oxirida manba bilan solishtiriladi."""
         cache = f.parent / "__pycache__"
-        if not cache.is_dir():
+        if not self._isdir(cache):
             return
         stem = f.stem.lower()
         for e in self._listdir(cache):
@@ -1192,21 +1271,21 @@ class _Analyzer:
         d = base
         for i, part in enumerate(parts):
             self._artifacts(d, part)
-            if i == len(parts) - 1 and (d / f"{part}.py").is_file():
+            if i == len(parts) - 1 and self._isfile(d / f"{part}.py"):
                 files.append(d / f"{part}.py")
                 return files
-            if (d / part / "__init__.py").is_file():
+            if self._isfile(d / part / "__init__.py"):
                 files.append(d / part / "__init__.py")
-            elif not (d / part).is_dir():
+            elif not self._isdir(d / part):
                 return None
             d = d / part
-        if not parts and (d / "__init__.py").is_file():
+        if not parts and self._isfile(d / "__init__.py"):
             files.append(d / "__init__.py")
         for n in names:
             self._artifacts(d, n)
-            if (d / f"{n}.py").is_file():
+            if self._isfile(d / f"{n}.py"):
                 files.append(d / f"{n}.py")
-            elif (d / n / "__init__.py").is_file():
+            elif self._isfile(d / n / "__init__.py"):
                 files.append(d / n / "__init__.py")
         return files if files or parts else None
 
@@ -1440,6 +1519,7 @@ class _Analyzer:
                 risky = "git bilan oʻqib boʻlmadi" if entries is None else _git_config_risky(entries)
                 if risky:
                     self.ask(f"git konfiguratsiyasi buyruq bajarishi mumkin: {risky}")
+        self._gitattributes(git.parent if gitdir is None else None, git)
         hooks = git / "hooks"
         try:
             active = [h.name for h in hooks.iterdir() if h.is_file() and not h.name.endswith(".sample")]
@@ -1447,6 +1527,42 @@ class _Analyzer:
             active = []
         if active:
             self.ask(f"git hook'lari mavjud: {', '.join(sorted(active)[:5])}")
+
+    def _gitattributes(self, worktree: Path | None, git: Path) -> None:
+        """.gitattributes (har papkada) va .git/info/attributes: filter=/diff=/merge= drayveri → ask
+        (drayver konfiguratsiyasi tashqi buyruq bo'lishi mumkin; o'rnatilgan diff/merge nomlari bundan mustasno)."""
+        files = [git / "info" / "attributes"]
+        if worktree is not None:
+            visited = 0
+            for dirpath, dirnames, filenames in os.walk(worktree, followlinks=False):
+                keep = []
+                for d in dirnames:
+                    full = os.path.join(dirpath, d)
+                    if d.lower() in (".git", "node_modules", "__pycache__") or _is_link(full) or os.path.isfile(
+                            os.path.join(full, "pyvenv.cfg")):
+                        continue
+                    keep.append(d)
+                dirnames[:] = keep
+                visited += len(dirnames) + len(filenames)
+                if visited > _WALK_MAX_ENTRIES:
+                    self.ask("git: .gitattributes qidirish uchun papka juda katta")
+                    return
+                if ".gitattributes" in filenames:
+                    files.append(Path(dirpath) / ".gitattributes")
+        for f in files:
+            if not f.is_file():
+                continue
+            try:
+                text = f.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                self.ask(f"git atributlar faylini oʻqib boʻlmadi: {f}")
+                continue
+            for m in re.finditer(r"(?<![\w-])(filter|diff|merge)=(\S+)", text):
+                kind, name = m.group(1), m.group(2).lower()
+                if (kind == "diff" and name in _GIT_BUILTIN_DIFF) or (kind == "merge" and name in _GIT_BUILTIN_MERGE):
+                    continue
+                self.ask(f"git atributi tashqi drayverni chaqirishi mumkin: {kind}={m.group(2)} ({f})")
+                break
 
     # ----- Python -----
 
@@ -1598,10 +1714,46 @@ print(json.dumps(res))
 """
 
 
+_FILE_CACHE: OrderedDict = OrderedDict()  # fayl tahlili natijalari (LRU)
+_FILE_CACHE_MAX = 2000
+_PYC_CACHE: OrderedDict = OrderedDict()  # (manba, kesh) holati → tekshiruv natijasi (LRU)
+
+
+def _pyc_key(src: Path, pyc: Path) -> tuple | None:
+    try:
+        a, b = src.stat(), pyc.stat()
+    except OSError:
+        return None
+    return (os.path.normcase(str(src)), a.st_mtime_ns, a.st_size, os.path.normcase(str(pyc)), b.st_mtime_ns,
+            b.st_size, sys.executable)
+
+
 def _untrusted_pycs(pairs: list[tuple[Path, Path]]) -> list[tuple[Path, Path]]:
+    """Keshdagi natijalar ishlatiladi; qolganlari alohida jarayonda tekshiriladi."""
+    uniq = list({(os.path.normcase(str(a)), os.path.normcase(str(b))): (a, b) for a, b in pairs}.values())
+    keys = [_pyc_key(a, b) for a, b in uniq]
+    todo = [pair for pair, k in zip(uniq, keys, strict=True) if k is None or k not in _PYC_CACHE]
+    bad = set(map(id, _verify_pycs(todo))) if todo else set()
+    out = []
+    for pair, k in zip(uniq, keys, strict=True):
+        if k is not None and k in _PYC_CACHE:
+            ok = _PYC_CACHE[k]
+            _PYC_CACHE.move_to_end(k)
+        else:
+            ok = id(pair) not in bad
+            if k is not None:
+                _PYC_CACHE[k] = ok
+                while len(_PYC_CACHE) > _FILE_CACHE_MAX:
+                    _PYC_CACHE.popitem(last=False)
+        if not ok:
+            out.append(pair)
+    return out
+
+
+def _verify_pycs(pairs: list[tuple[Path, Path]]) -> list[tuple[Path, Path]]:
     """__pycache__ keshi manbaning o'zidan kompilyatsiya qilingan kod bilan bir xilmi (alohida jarayonda,
     marshal ishonchsiz ma'lumotni shu jarayonda yuklamaydi). Tekshirib bo'lmasa — hammasi ishonchsiz."""
-    uniq = list({(os.path.normcase(str(a)), os.path.normcase(str(b))): (a, b) for a, b in pairs}.values())
+    uniq = pairs
     try:
         r = subprocess.run([sys.executable, "-I", "-c", _PYC_VERIFY], input=json.dumps([[str(a), str(b)]
                            for a, b in uniq]).encode(), capture_output=True, timeout=20, cwd=tempfile.gettempdir(),
@@ -1777,7 +1929,26 @@ _WRITER_ATTRS = {
     "imsave", "imwrite", "savemat", "write_image", "write_html", "memmap", "ExcelWriter",
 }
 _WRITER_DOTTED = {"scipy.io.wavfile.write"}
-_WRITER_KWARGS = ("path", "fname", "path_or_buf", "excel_writer", "filename", "fp", "file", "buf", "target")
+_WRITER_KWARGS = ("path", "path_or_buf", "buf", "fname", "file", "filename", "excel_writer", "output", "fp", "f",
+                  "target")
+# yozuvchi NOMI bo'yicha (fail-closed): har qanday obyektda shu nom bilan boshlangan usul — yo'l argumenti tekshiriladi
+_WRITER_NAME_RE = re.compile(r"(?i)^(write|save|dump|to_|export|mmwrite|savez|savetxt|tofile|netcdf_file|"
+                             r"excelwriter|imwrite|imsave)")
+# nomi mos, lekin fayl yo'li olmaydi (fayl obyekti yoki toza o'giruvchi)
+_WRITER_PURE = {
+    "write", "writelines", "writer", "writerow", "writerows", "writeheader", "dumps", "to_datetime", "to_numeric",
+    "to_timedelta", "to_offset", "to_period", "to_timestamp", "to_dict", "to_numpy", "to_list", "to_frame",
+    "to_records", "to_series", "to_flat_index", "to_pydatetime", "to_tuples", "to_dense", "to_coo", "to_df",
+    "to_arrow_table", "to_pandas", "to_arrow", "to_julian_date", "to_native_types",
+}
+_WRITER_ASK = {"to_sql", "to_clipboard", "to_gbq"}  # bazaga/buferga — nishonni tekshirib bo'lmaydi
+_WRITER_FILEOBJ = {"json.dump"}  # nishon — open() natijasi (u alohida tekshiriladi)
+_STAR_OK_CALLEES = {
+    "print", "max", "min", "sum", "zip", "list", "tuple", "set", "frozenset", "dict", "sorted", "range", "len",
+    "any", "all", "enumerate", "map", "filter", "str", "int", "float", "complex", "bool", "abs", "round",
+    "divmod", "pow", "isinstance", "issubclass", "super", "reversed", "iter", "next",
+}
+_MPL_BACKENDS = {"Agg", "agg", "SVG", "svg", "PDF", "pdf", "PS", "ps", "TkAgg", "tkagg"}
 _SQL_ATTRS = {"sql", "execute", "executemany", "from_query"}
 _SQL_RISKY = re.compile(r"(?i)\b(copy|export|attach|detach|install|load|pragma|set|reset|call|import|secret|"
                         r"checkpoint|create\s+(?:or\s+replace\s+)?(?:macro|function|secret))\b|://|;")
@@ -1813,6 +1984,10 @@ def _canon(dotted: str | None, module_chain: bool = False) -> str | None:
     return dotted
 
 
+def _writer_name(name: str | None) -> bool:
+    return bool(name) and name not in _WRITER_PURE and (name in _WRITER_ATTRS or bool(_WRITER_NAME_RE.match(name)))
+
+
 def _is_dunder(name: str) -> bool:
     return len(name) > 4 and name.startswith("__") and name.endswith("__")
 
@@ -1834,6 +2009,7 @@ class _PyChecker(ast.NodeVisitor):
         self.docstrings: set[int] = set()
         self.sympy = False
         self.duckdb = False
+        self.defs: set[str] = set()  # shu kodda aniqlangan funksiya/klasslar (tanasi ham tahlil qilinadi)
 
     def ask(self, reason: str) -> None:
         self.a.ask(reason)
@@ -1853,6 +2029,7 @@ class _PyChecker(ast.NodeVisitor):
                 bind(n.id)
             elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 bind(n.name)
+                self.defs.add(n.name)
             elif isinstance(n, ast.arg):
                 bind(n.arg)
             elif isinstance(n, ast.ExceptHandler):
@@ -2027,8 +2204,9 @@ class _PyChecker(ast.NodeVisitor):
                 chain = chain.value if isinstance(chain, ast.Attribute) else None
             if attr in _DELETE_ATTRS and id(node) not in self.called:
                 self.ask(f"oʻchirish usuliga havola: .{attr}")
-            if attr in _WRITER_ATTRS and id(node) not in self.called:
-                self.ask(f"faylga yozuvchi usulga havola: .{attr}")
+            if id(node) not in self.called and (_writer_name(attr) or attr in _PATH_WRITE_ATTRS or attr == "open"
+                                                 or attr in _WRITER_ASK):
+                self.ask(f"faylga yozuvchi usul qiymat sifatida (chaqiruvsiz): .{attr}")
             self._ref(node, *self._chain(node))
         self.generic_visit(node)
 
@@ -2048,6 +2226,12 @@ class _PyChecker(ast.NodeVisitor):
             return
         if name in self.modules and id(node) not in self.called and isinstance(node.ctx, ast.Load):
             self.ask(f"modulni qiymat sifatida ishlatish (atributlarini tekshirib boʻlmaydi): {name}")
+        if isinstance(node.ctx, ast.Load) and id(node) not in self.called:
+            target = _canon(self.names[name], True) if name in self.names else name
+            last = target.split(".")[-1]
+            if target in ("open", "io.open", "codecs.open") or (name in self.names and (
+                    _writer_name(last) or last in _WRITER_ASK)):
+                self.ask(f"faylga yozuvchi funksiya qiymat sifatida: {name}")
         if name in self.names:
             self._ref(node, _canon(self.names[name], True), True)
 
@@ -2181,6 +2365,14 @@ class _PyChecker(ast.NodeVisitor):
             self.ask("SQL soʻrovi matnini aniqlab boʻlmaydi (duckdb fayl yozishi/kengaytma yuklashi mumkin)")
         elif _SQL_RISKY.search(q.value):
             self.ask("SQL fayl yozishi yoki kengaytma yuklashi mumkin (COPY/ATTACH/INSTALL/LOAD...)")
+        else:
+            for lit in re.findall(r"'((?:[^']|'')*)'", q.value):
+                lit = lit.replace("''", "'")
+                if not re.search(r"[\\/]|^[A-Za-z]:|\.\w{1,8}$", lit):
+                    continue  # yo'lga o'xshamaydi
+                full = self.a.resolve(lit)
+                if full is None or not self.a._in_sandbox(_full(full)):
+                    self.ask(f"SQL ish papkasidan tashqaridagi faylni oʻqiydi: {lit[:60]}")
 
     def visit_Call(self, node):
         self.called.add(id(node.func))
@@ -2194,6 +2386,16 @@ class _PyChecker(ast.NodeVisitor):
             (k.value for k in node.keywords if k.arg in ("dst", "target")), None
         )
         attr = node.func.attr if isinstance(node.func, ast.Attribute) else None
+        wname = attr or (fn.split(".")[-1] if fn else None)
+        if any(isinstance(a, ast.Starred) for a in node.args) or any(k.arg is None for k in node.keywords):
+            plain = isinstance(node.func, ast.Name) and node.func.id not in self.names and (
+                node.func.id in _STAR_OK_CALLEES or node.func.id in self.defs)
+            if not plain:
+                self.ask(f"argumentlar *args/**kwargs bilan yashirilgan (nishonni tekshirib boʻlmaydi): {wname or '?'}")
+        if fn in ("matplotlib.use", "matplotlib.pyplot.switch_backend", "matplotlib.pyplot.use"):
+            b = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "backend"), None)
+            if not (isinstance(b, ast.Constant) and b.value in _MPL_BACKENDS):
+                self.ask("matplotlib backend xavfsiz roʻyxatda yoʻq (modul yuklashi mumkin)")
         if fn in _ALWAYS_ASK_FUNCS:
             self.ask(f"Avto rejimda soʻraladigan amal: {fn}")
         if any(k.arg == "backend" for k in node.keywords):
@@ -2235,7 +2437,9 @@ class _PyChecker(ast.NodeVisitor):
             # Path.rename(manzil) — str.replace(a, b) 2 argumentli, DataFrame.rename(columns=...) kalitli
             self._mutate(node.func.value, src=True)
             self._mutate(node.args[0])
-        elif attr in _WRITER_ATTRS or fn in _WRITER_DOTTED or (fn or "").endswith(".ExcelWriter"):
+        elif wname in _WRITER_ASK:
+            self.ask(f"maʼlumotni bazaga/buferga yozish (nishonni tekshirib boʻlmaydi): {wname}()")
+        elif fn in _WRITER_DOTTED or (fn not in _WRITER_FILEOBJ and _writer_name(wname)):
             self._writer(node)
         elif fn == "duckdb.connect" and first is not None and not (
                 isinstance(first, ast.Constant) and first.value == ":memory:"):
