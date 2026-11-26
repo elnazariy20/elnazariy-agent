@@ -15,6 +15,7 @@ export function Palette({ items, onClose }: { items: PaletteItem[]; onClose: () 
   const [q, setQ] = useState("");
   const [idx, setIdx] = useState(0);
   const listRef = useRef<HTMLUListElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const shown = useMemo(() => fuzzyFilter(q, items, (i) => i.label).slice(0, 50), [q, items]);
 
   useEffect(() => { setIdx(0); }, [q]);
@@ -37,10 +38,11 @@ export function Palette({ items, onClose }: { items: PaletteItem[]; onClose: () 
 
   return (
     <div className="overlay palette-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="palette" role="dialog" aria-label="Buyruqlar palitrasi" onKeyDown={onKey}>
+      <div className="palette" role="dialog" aria-label="Buyruqlar palitrasi" onKeyDown={onKey}
+        onMouseDown={(e) => { if (!(e.target instanceof HTMLInputElement)) { e.preventDefault(); inputRef.current?.focus(); } }}>
         <div className="palette-input">
           <Icon name="search" size={16} />
-          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Suhbat, buyruq yoki skill qidiring…" />
+          <input ref={inputRef} autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Suhbat, buyruq yoki skill qidiring…" />
           <kbd>Esc</kbd>
         </div>
         <ul ref={listRef}>

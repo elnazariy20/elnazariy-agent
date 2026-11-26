@@ -20,3 +20,18 @@ describe("fuzzyScore", () => {
     expect(fuzzyFilter("", items, (i) => i.n)).toHaveLength(3);
   });
 });
+
+describe("fuzzyScore: qism-satr hech qachon null emas", () => {
+  it("soʻz boshi afzalligi yagona mos kelishni oʻtkazib yubormaydi", () => {
+    expect(fuzzyScore("ab", "cab a")).not.toBeNull();
+  });
+  it("tasodifiy qism-satrlar", () => {
+    let seed = 3;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    for (let t = 0; t < 300; t++) {
+      const text = Array.from({ length: 1 + Math.floor(rnd() * 14) }, () => "ab c"[Math.floor(rnd() * 4)]).join("");
+      const q = [...text].filter(() => rnd() < 0.4).join("").replace(/ /g, "");
+      expect(fuzzyScore(q, text), `${q} in ${text}`).not.toBeNull();
+    }
+  });
+});

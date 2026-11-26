@@ -20,15 +20,16 @@ function argsSummary(args: Record<string, unknown>): string {
 }
 
 function ToolCard({ item, onOpenFile }: { item: Extract<Item, { kind: "tool" }>; onOpenFile: (f: string) => void }) {
+  const [open, setOpen] = useState(item.status === "fail");
   return (
     <div className="msg toolwrap">
-      <details className="tool" open={item.status === "fail"}>
+      <details className="tool" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary>
           <span className={`st ${item.status}`}>{item.status === "run" ? <Icon name="loader" size={14} spin /> : item.status === "ok" ? <Icon name="circleCheck" size={14} /> : <Icon name="alert" size={14} />}</span>
           <span className="name">{item.name}</span>
           <span className="args">{argsSummary(item.args)}</span>
         </summary>
-        <DiffView name={item.name} args={item.args} />
+        {open && item.status !== "fail" && <DiffView name={item.name} args={item.args} />}
         {item.output !== undefined && <pre>{item.output}</pre>}
       </details>
       {!!item.files?.length && (

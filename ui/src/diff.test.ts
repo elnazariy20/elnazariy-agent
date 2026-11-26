@@ -35,4 +35,19 @@ describe("myersDiff", () => {
       expect(d.filter((x) => x.op !== "-").map((x) => x.line)).toEqual(b);
     }
   });
+  it("katta kiritishda tez zaxira (hammasi -, keyin +) va ikki tomon tiklanadi", () => {
+    const a = Array.from({ length: 3000 }, (_, i) => `a${i}`);
+    const b = Array.from({ length: 3000 }, (_, i) => `b${i}`);
+    const t0 = Date.now();
+    const d = myersDiff(a, b);
+    expect(Date.now() - t0).toBeLessThan(500);
+    expect(d.filter((x) => x.op !== "+").map((x) => x.line)).toEqual(a);
+    expect(d.filter((x) => x.op !== "-").map((x) => x.line)).toEqual(b);
+  });
+  it("umumiy bosh/oxir saqlanadi", () => {
+    const a = ["x", ...Array.from({ length: 2500 }, (_, i) => `a${i}`), "z"];
+    const d = myersDiff(a, ["x", "q", "z"]);
+    expect(d[0]).toEqual({ op: " ", line: "x" });
+    expect(d.at(-1)).toEqual({ op: " ", line: "z" });
+  });
 });

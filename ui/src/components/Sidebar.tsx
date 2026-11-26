@@ -35,6 +35,13 @@ interface Props {
 
 export function Sidebar(p: Props) {
   const [q, setQ] = useState("");
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const t = setInterval(tick, 60_000);
+    window.addEventListener("focus", tick);
+    return () => { clearInterval(t); window.removeEventListener("focus", tick); };
+  }, []);
   const [menu, setMenu] = useState<{ x: number; y: number; s: Session } | null>(null);
 
   useEffect(() => {
@@ -52,7 +59,7 @@ export function Sidebar(p: Props) {
       <button onClick={p.onOpenFolder}><Icon name="folderOpen" /> Papka ochish</button>
       <div className="search"><Icon name="search" size={14} /><input type="search" placeholder="Suhbatlarni qidirish…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       <ul id="sessions">
-        {groupSessions(shown, Date.now()).map((g) => (
+        {groupSessions(shown, now).map((g) => (
           <Fragment key={g.label}>
             <li className="group-label" role="presentation">{g.label}</li>
             {g.items.map((s) => (

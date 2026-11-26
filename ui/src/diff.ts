@@ -1,13 +1,34 @@
 // Myers O(ND) satrma-satr farq (eng qisqa tahrir skripti).
 export interface DiffLine { op: " " | "+" | "-"; line: string }
 
+export const MAX_LINES = 2000; // oʻrtadagi a+b shundan oshsa — Myers oʻrniga "hammasi -, keyin hammasi +"
+export const MAX_COST = 400;   // tahrir masofasi shundan oshsa ham
+
+const naive = (a: string[], b: string[]): DiffLine[] => [
+  ...a.map((line) => ({ op: "-" as const, line })),
+  ...b.map((line) => ({ op: "+" as const, line })),
+];
+
 export function myersDiff(a: string[], b: string[]): DiffLine[] {
+  // umumiy bosh/oxirni olib tashlab, faqat oʻrtasini solishtiramiz
+  let lo = 0;
+  while (lo < a.length && lo < b.length && a[lo] === b[lo]) lo++;
+  let ea = a.length, eb = b.length;
+  while (ea > lo && eb > lo && a[ea - 1] === b[eb - 1]) { ea--; eb--; }
+  const head = a.slice(0, lo).map((line) => ({ op: " " as const, line }));
+  const tail = a.slice(ea).map((line) => ({ op: " " as const, line }));
+  return [...head, ...core(a.slice(lo, ea), b.slice(lo, eb)), ...tail];
+}
+
+function core(a: string[], b: string[]): DiffLine[] {
   const n = a.length, m = b.length, max = n + m;
+  if (max > MAX_LINES) return naive(a, b);
   const off = max + 1;
   const v = new Array<number>(2 * max + 3).fill(0);
   const trace: number[][] = [];
   let found = false;
   for (let d = 0; d <= max && !found; d++) {
+    if (d > MAX_COST) return naive(a, b);
     trace.push(v.slice());
     for (let k = -d; k <= d; k += 2) {
       let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
