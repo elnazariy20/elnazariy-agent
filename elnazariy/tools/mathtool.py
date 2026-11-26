@@ -24,12 +24,7 @@ TASKS = (
 )
 STATS_TASKS = ("mean", "median", "mode", "stdev", "variance", "pstdev", "pvariance")
 
-_ALLOWED_NAMES = """
-sin cos tan cot sec csc asin acos atan atan2 acot sinh cosh tanh coth asinh acosh atanh
-exp log ln sqrt cbrt root Abs sign floor ceiling factorial binomial gamma beta erf erfc
-pi E I oo zoo nan Min Max gcd lcm Mod re im conjugate arg Matrix Derivative Integral
-Sum Product Eq Ne Lt Le Gt Ge Symbol Integer Float Rational Function Heaviside DiracDelta
-""".split()
+_ALLOWED_NAMES = ["sin", "cos", "tan", "cot", "sec", "csc", "asin", "acos", "atan", "atan2", "acot", "sinh", "cosh", "tanh", "coth", "asinh", "acosh", "atanh", "exp", "log", "ln", "sqrt", "cbrt", "root", "Abs", "sign", "floor", "ceiling", "factorial", "binomial", "gamma", "beta", "erf", "erfc", "pi", "E", "I", "oo", "zoo", "nan", "Min", "Max", "gcd", "lcm", "Mod", "re", "im", "conjugate", "arg", "Matrix", "Derivative", "Integral", "Sum", "Product", "Eq", "Ne", "Lt", "Le", "Gt", "Ge", "Symbol", "Integer", "Float", "Rational", "Function", "Heaviside", "DiracDelta"]
 
 _FORBIDDEN_WORDS = {"lambda", "import", "exec", "eval", "open", "getattr", "setattr", "delattr",
                     "globals", "locals", "vars", "compile", "input", "breakpoint", "__builtins__"}

@@ -187,7 +187,7 @@ def excel_write(
     append: bool = False,
 ) -> ToolResult:
     import openpyxl
-    from openpyxl.utils.cell import coordinate_from_string, column_index_from_string
+    from openpyxl.utils.cell import column_index_from_string, coordinate_from_string
 
     p = resolve_path(path, ctx.workspace, write=True)
     if p.suffix.lower() not in (".xlsx", ".xlsm"):
@@ -225,7 +225,11 @@ def excel_write(
         return ToolResult(False, "Formula xatosi (fayl saqlanmadi), ustun harflarini tekshirib qayta yoz:\n"
                           + "\n".join(problems[:5]))
     if appended:
+        old_w = {k: v.width for k, v in sh.column_dimensions.items() if v.width}
         _style_sheet(sh, data, r0, c0, False, col_widths)
+        for k, w in old_w.items():  # qoʻshishda ustun kengligi faqat oshadi
+            if k not in {c.upper() for c in (col_widths or {})}:
+                sh.column_dimensions[k].width = max(w, sh.column_dimensions[k].width or 0)
         if sh.auto_filter.ref:
             first = sh.auto_filter.ref.split(":")[0]
             last_col = coordinate_from_string(sh.auto_filter.ref.split(":")[1])[0]
@@ -247,7 +251,8 @@ def excel_write(
                 return ToolResult(False, f"Tekshiruv xatosi: {i + r0}-qator {j + c0}-ustun: kutilgan {want!r}, yozilgan {got!r}")
     name = rel(p, ctx.workspace)
     if appended:
-        total = sh.max_row - (1 if header_style else 0)
+        has_header = bool(sh.auto_filter.ref) or (sh.cell(1, c0).font is not None and sh.cell(1, c0).font.bold)
+        total = sh.max_row - (1 if has_header else 0)
         note = ", takroriy sarlavha tashlandi" if skipped_header else ""
         return ToolResult(True, f"Qoʻshildi: {name} › {sheet} (+{len(data)} ta maʼlumot qatori, jami {total}{note})",
                           files=[name])
@@ -263,7 +268,7 @@ def excel_write(
     risk="read",
     params={"path": "fayl.xlsx", "sheet": "varaq nomi (standart: birinchi)", "range": "katak oraligʻi, masalan A1:F30"},
 )
-def excel_read(ctx, path: str, sheet: str | None = None, range: str | None = None) -> ToolResult:  # noqa: A002
+def excel_read(ctx, path: str, sheet: str | None = None, range: str | None = None) -> ToolResult:
     import openpyxl
     from openpyxl.utils import get_column_letter, range_boundaries
 

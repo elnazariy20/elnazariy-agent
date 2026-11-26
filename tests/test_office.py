@@ -292,3 +292,25 @@ async def test_excel_append_checks_formulas_in_new_rows(call, ws):
     r = await call("excel_write", path="c.xlsx", sheet="S", data=[["b", 2]], append=True, formulas={"C3": "=A3*2"})
     assert not r.ok and "Formula xatosi" in r.output
     assert openpyxl.load_workbook(ws / "c.xlsx")["S"].max_row == 2
+
+
+async def test_excel_append_to_missing_file_via_append_flag(call, ws):
+    r = await call("excel_write", path="m.xlsx", sheet="S", data=[["id"], [1], [2]], append=True)
+    assert r.ok, r.output
+    sh = openpyxl.load_workbook(ws / "m.xlsx")["S"]
+    assert sh.max_row == 3 and sh["A1"].value == "id"
+
+
+async def test_excel_append_keeps_widths_other_sheets_formats(call, ws):
+    await call("excel_write", path="w.xlsx", sheet="Boshqa", data=[["x"], [1]])
+    await call("excel_write", path="w.xlsx", sheet="S", data=[["ism", "sana"], ["Juda uzun ism qiymati bu yerda", "2026-11-24"]])
+    before = openpyxl.load_workbook(ws / "w.xlsx")["S"]
+    wA, fmt = before.column_dimensions["A"].width, before["B2"].number_format
+    assert wA > 20
+    r = await call("excel_write", path="w.xlsx", sheet="S", data=[["q", "2026-11-25"]], append=True)
+    assert r.ok, r.output
+    wb = openpyxl.load_workbook(ws / "w.xlsx")
+    sh = wb["S"]
+    assert sh.column_dimensions["A"].width >= wA
+    assert sh["B2"].number_format == fmt and sh["A1"].font.bold
+    assert "Boshqa" in wb.sheetnames and wb["Boshqa"]["A2"].value == 1
