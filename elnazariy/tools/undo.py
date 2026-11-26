@@ -22,8 +22,8 @@ def checkpoint_store(ctx) -> CheckpointStore:
 )
 def undo_changes(ctx, turns: int = 1) -> ToolResult:
     turns = max(1, min(MAX_UNDO_TURNS, int(turns)))
-    lines = checkpoint_store(ctx).undo(ctx.session_id, turns=turns, current_turn=ctx.turn_id)
+    store = checkpoint_store(ctx)
+    lines = store.undo(ctx.session_id, turns=turns, current_turn=ctx.turn_id, workspace=ctx.workspace)
     if not lines:
         return ToolResult(False, "Qaytariladigan oʻzgarish yoʻq (oldingi navbatlarda nusxa saqlanmagan).")
-    failed = any(line.startswith(("Tiklab boʻlmadi", "Savatga oʻtkazib boʻlmadi")) for line in lines)
-    return ToolResult(not failed, "\n".join(lines))
+    return ToolResult(not store.failed, "\n".join(lines))

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import inspect
+import os
 import sys
 import types
 import typing
@@ -255,34 +256,39 @@ def _guard(name: str, kwargs: dict, ctx: ToolContext, risk: str = "read") -> tup
 _NO_SNAPSHOT = {"undo_changes"}  # o'zini nusxalab o'zini qaytarish halqasi bo'lmasin
 
 
-def _snapshot_targets(kwargs: dict, ctx: ToolContext) -> None:
+def _snapshot_targets(name: str, kwargs: dict, ctx: ToolContext) -> None:
     """Yozish asbobi nishonlarining (path, out_path, paths[]) holatini handlerdan OLDIN saqlaydi.
-    Xato asbobni to'xtatmaydi, lekin stderr'ga yoziladi."""
+    Havola (symlink/junction) bo'lsa — havolaning o'zi yoziladi, manzili nusxalanmaydi. Papka nusxasi faqat
+    delete_path uchun. Xato asbobni to'xtatmaydi, lekin stderr'ga yoziladi."""
+    from elnazariy.safety.checkpoints import CheckpointStore
     from elnazariy.tools.paths import resolve_path
+    from elnazariy.tools.trash import _is_link
 
     values = [kwargs.get("path"), kwargs.get("out_path")]
     extra = kwargs.get("paths")
     values += list(extra) if isinstance(extra, (list, tuple)) else [extra]
-    targets = []
+    ws = Path(ctx.workspace).resolve()
+    is_delete = name == "delete_path"
+    store = CheckpointStore(Path(ctx.settings.home) / "checkpoints")
     for value in values:
         if not isinstance(value, str) or not value.strip():
             continue
         try:
-            targets.append(resolve_path(value, ctx.workspace, write=True))
-        except (PermissionError, OSError, ValueError):
+            lex = Path(os.path.abspath(ws / os.path.expanduser(value.strip())))
+            if os.path.lexists(lex) and _is_link(lex):
+                parent = resolve_path(str(lex.parent), ws, write=True)
+                if os.path.normcase(str(parent)) == os.path.normcase(str(lex.parent)):
+                    store.snapshot_link(ctx.session_id, ctx.turn_id, lex)
+                if is_delete:
+                    continue  # delete_path faqat havolani o'chiradi, manzil tegilmaydi
+            target = resolve_path(value, ws, write=True)
+        except (PermissionError, ValueError):
             continue  # asbobning o'zi rad etadi
-    if not targets:
-        return
-    try:
-        from elnazariy.safety.checkpoints import CheckpointStore
-
-        store = CheckpointStore(Path(ctx.settings.home) / "checkpoints")
-    except Exception as e:  # noqa: BLE001
-        print(f"[elnazariy] checkpoint ochilmadi: {type(e).__name__}: {e}", file=sys.stderr)
-        return
-    for target in targets:
+        except Exception as e:  # noqa: BLE001
+            print(f"[elnazariy] checkpoint olinmadi: {value}: {type(e).__name__}: {e}", file=sys.stderr)
+            continue
         try:
-            store.snapshot(ctx.session_id, ctx.turn_id, target)
+            store.snapshot(ctx.session_id, ctx.turn_id, target, dirs=is_delete)
         except Exception as e:  # noqa: BLE001 — nusxa xatosi yozishni to'xtatmaydi
             print(f"[elnazariy] checkpoint olinmadi: {target}: {type(e).__name__}: {e}", file=sys.stderr)
 
@@ -352,7 +358,7 @@ class Registry:
             return rejected
 
         if spec.risk == "write" and ctx.turn_id and name not in _NO_SNAPSHOT:
-            await asyncio.to_thread(_snapshot_targets, kwargs, ctx)
+            await asyncio.to_thread(_snapshot_targets, name, kwargs, ctx)
 
         try:
             if spec.external:

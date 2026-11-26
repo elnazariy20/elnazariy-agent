@@ -56,6 +56,7 @@ async def delegate(ctx, task: str, tools: list[str] | None = None) -> ToolResult
         system_prompt=parent.system_prompt,
         trim=parent.trim,
         context=parent.context,
+        inherit_turn_id=True,
     )
     used = 0
     async for event in sub.run(task):

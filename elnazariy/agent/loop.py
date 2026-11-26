@@ -96,6 +96,7 @@ class Agent:
         system_prompt: Callable[[], str] | None = None,
         trim: Callable[[list[dict]], list[dict]] | None = None,
         context: Callable[[], str] | None = None,
+        inherit_turn_id: bool = False,
     ):
         self.settings = settings
         self.llm = llm
@@ -105,6 +106,8 @@ class Agent:
         self.context = context  # o'zgaruvchan qism: sana, papka, xotira (ikkinchi system xabari)
         self.trim = trim or (lambda h: h)
         self.history: list[dict] = []
+        # delegate yordamchisi: ota navbatning turn_id si saqlanadi (bitta so'rov = bitta navbat, undo uchun)
+        self.inherit_turn_id = inherit_turn_id
 
     def reset(self) -> None:
         self.history = []
@@ -161,7 +164,8 @@ class Agent:
             await emit(Error(f"Ichki xato ({type(e).__name__}): {e}"))
 
     async def _loop(self, user_text: str, ctx: ToolContext, emit: Emit, images=None) -> None:
-        ctx.turn_id = uuid.uuid4().hex[:12]  # checkpointlar navbat bo'yicha guruhlanadi (undo_changes)
+        if not (self.inherit_turn_id and ctx.turn_id):
+            ctx.turn_id = uuid.uuid4().hex[:12]  # checkpointlar navbat bo'yicha guruhlanadi (undo_changes)
         message = {"role": "user", "content": annotate(user_text)}
         if images:
             message["images"] = list(images)  # yo'llar; base64 ga Ollama mijozi o'giradi
