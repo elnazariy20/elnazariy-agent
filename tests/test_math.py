@@ -217,3 +217,34 @@ async def test_tool_timeout(call, monkeypatch):
     r = await call(task="expand", expr="(x+y+z+w)^300")  # millionlab had — juda sekin
     assert not r.ok and "vaqt" in r.output
     assert time.time() - t0 < 10
+
+
+# ---------- aniq statistika ----------
+
+def test_mean_exact():
+    assert ok("mean", "0.1, 0.2") == "3/20"
+    r = compute("mean", "0.1, 0.2")
+    assert "0.15" in r["approx"]
+
+
+def test_median_even():
+    assert ok("median", "1 2 3 10") == "5/2"
+    assert ok("median", "5, 1, 3") == "3"
+
+
+def test_mode_multi():
+    assert ok("mode", "1 1 2 2 3") == "1, 2"
+    assert ok("mode", "4 4 5") == "4"
+
+
+def test_stdev_sample():
+    assert ok("stdev", "2 4 4 4 5 5 7 9") == "sqrt(32/7)"
+    assert ok("pstdev", "2 4 4 4 5 5 7 9") == "2"
+    assert ok("variance", "2 4 4 4 5 5 7 9") == "32/7"
+    assert ok("pvariance", "2 4 4 4 5 5 7 9") == "4"
+
+
+def test_stats_rejects_non_numbers():
+    assert not compute("mean", "1, abc, 3")["ok"]
+    assert not compute("mean", "")["ok"]
+    assert not compute("stdev", "5")["ok"]

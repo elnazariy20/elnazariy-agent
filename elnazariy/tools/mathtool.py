@@ -20,7 +20,9 @@ TASKS = (
     "diff", "integrate", "limit", "series", "sum", "dsolve", "evaluate",
     "matrix_det", "matrix_inv", "matrix_eigen", "matrix_rank", "matrix_rref",
     "factorint", "isprime",
+    "mean", "median", "mode", "stdev", "variance", "pstdev", "pvariance",
 )
+STATS_TASKS = ("mean", "median", "mode", "stdev", "variance", "pstdev", "pvariance")
 
 _ALLOWED_NAMES = """
 sin cos tan cot sec csc asin acos atan atan2 acot sinh cosh tanh coth asinh acosh atanh
@@ -120,9 +122,56 @@ def _symbols(var: str):
     return [Symbol(n) for n in names]
 
 
+def _stats(task: str, expr: str) -> dict:
+    """Aniq statistika: sonlar sympy.Rational (oʻnli kasr satrdan aniq oʻqiladi)."""
+    import sympy as sp
+
+    tokens = [t for t in re.split(r"[,;\s]+", expr.strip()) if t]
+    if not tokens:
+        raise MathInputError("sonlar roʻyxati boʻsh")
+    nums = []
+    for t in tokens:
+        try:
+            nums.append(sp.Rational(t))
+        except (TypeError, ValueError):
+            raise MathInputError(f"son emas: {t!r} (faqat sonlar, vergul yoki boʻsh joy bilan)") from None
+    n = len(nums)
+    mean = sum(nums, sp.Integer(0)) / n
+    out: dict = {}
+    if task == "mean":
+        res = mean
+    elif task == "median":
+        srt = sorted(nums)
+        res = srt[n // 2] if n % 2 else (srt[n // 2 - 1] + srt[n // 2]) / 2
+    elif task == "mode":
+        counts: dict = {}
+        for v in nums:
+            counts[v] = counts.get(v, 0) + 1
+        top = max(counts.values())
+        modes = sorted(v for v, c in counts.items() if c == top)
+        out["result"] = ", ".join(str(v) for v in modes)
+        out["approx"] = ", ".join(str(sp.N(v, 10)) for v in modes)
+        return out
+    else:
+        pop = task.startswith("p")
+        if n < (1 if pop else 2):
+            raise MathInputError("tanlanma dispersiyasi uchun kamida 2 ta son kerak")
+        var = sum(((v - mean) ** 2 for v in nums), sp.Integer(0)) / (n if pop else n - 1)
+        if task.endswith("variance"):
+            res = var
+        else:
+            root = sp.sqrt(var)
+            res = root if root.is_Rational else sp.Pow(var, sp.Rational(1, 2), evaluate=False)
+    out["result"] = str(res)
+    out["approx"] = str(sp.N(res, 10))
+    return out
+
+
 def _compute(task: str, expr: str, var: str, point: str | None, order: int, digits: int) -> dict:
     import sympy as sp
 
+    if task in STATS_TASKS:
+        return _stats(task, expr)
     syms = _symbols(var)
     x = syms[0]
     out: dict = {}
@@ -223,7 +272,8 @@ def compute(task: str, expr: str, var: str = "x", point: str | None = None, orde
     "task: solve (tenglama; sistema uchun ';' bilan ajrat va var='x,y'), inequality, nsolve (sonli, point=boshlangʻich), "
     "simplify, factor, expand, apart, diff (order), integrate (point='a,b' aniq integral), limit (point='0', '0+', 'oo'), "
     "series (order), sum (point='1,oo'), dsolve (f(x).diff(x) + f(x) = 0), evaluate (digits), "
-    "matrix_det/matrix_inv/matrix_eigen/matrix_rank/matrix_rref ([[1,2],[3,4]]), factorint, isprime. "
+    "matrix_det/matrix_inv/matrix_eigen/matrix_rank/matrix_rref ([[1,2],[3,4]]), factorint, isprime, "
+    "mean/median/mode/stdev/variance (expr='2 4 4 5'; tanlanma n-1), pstdev/pvariance (toʻplam). "
     "Yozuv: x^2, 2x, sqrt(), exp(), log(), pi, E, oo.",
     risk="read",
     params={

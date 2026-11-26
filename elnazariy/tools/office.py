@@ -160,6 +160,7 @@ def write_dataframe_xlsx(df, path: Path, sheet: str = "Natija") -> None:
     "Excel varagʻiga QOʻLDA tuzilgan kichik jadval yozadi. Fayl yoki SQL natijasini Excel'ga chiqarish uchun BU ASBOBNI "
     "EMAS, data_export ni ishlat (raqamlarni qoʻlda koʻchirsang xato boʻladi). "
     "Fayl boʻlmasa yaratadi, boshqa varaqlar saqlanadi, shu varaq qayta yoziladi. "
+    "Mavjud varaqqa QOʻSHISH ('yana N ta qoʻsh'): append=true va faqat YANGI qatorlarni ber — eski qatorlar yoʻqolmaydi. "
     "Raqam va sanalar (2026-11-24 yoki 24.11.2026) avtomatik turga oʻgiriladi. Sarlavha qatori qalin, "
     "qotirilgan va filtrli. formulas: {\"D2\": \"=B2*C2\"}. Yozilgandan keyin fayl qayta tekshiriladi.",
     risk="write",
@@ -171,6 +172,7 @@ def write_dataframe_xlsx(df, path: Path, sheet: str = "Natija") -> None:
         "header_style": "birinchi qator sarlavhami",
         "formulas": "katak: formula lugʻati",
         "col_widths": "ustun: kenglik lugʻati",
+        "append": "true: varaq oxiriga yangi qatorlar qoʻshadi (formula katagi qator raqamini oʻzing ber)",
     },
 )
 def excel_write(
@@ -182,6 +184,7 @@ def excel_write(
     header_style: bool = True,
     formulas: dict | None = None,
     col_widths: dict | None = None,
+    append: bool = False,
 ) -> ToolResult:
     import openpyxl
     from openpyxl.utils.cell import coordinate_from_string, column_index_from_string
@@ -198,7 +201,22 @@ def excel_write(
     c0 = column_index_from_string(col_letter)
 
     wb = _open_or_new(p)
-    sh = _fresh_sheet(wb, sheet[:31])
+    skipped_header = False
+    if append and sheet[:31] in wb.sheetnames:
+        sh = wb[sheet[:31]]
+        if sh.max_row > 1 or sh.cell(1, c0).value is not None:
+            r0 = sh.max_row + 1
+            if header_style and data:
+                existing = [sh.cell(1, c0 + j).value for j in range(len(data[0]))]
+                if existing == [to_cell_value(v) for v in data[0]]:
+                    data = data[1:]
+                    skipped_header = True
+            appended = True
+        else:
+            appended = False
+    else:
+        sh = wb[sheet[:31]] if append and sheet[:31] in wb.sheetnames else _fresh_sheet(wb, sheet[:31])
+        appended = False
     written = _write_rows(sh, data, r0, c0)
     for cell, f in (formulas or {}).items():
         sh[cell.upper()] = f
@@ -206,7 +224,14 @@ def excel_write(
     if problems:  # saqlamaymiz — model ustun harfini tuzatib qayta yozadi
         return ToolResult(False, "Formula xatosi (fayl saqlanmadi), ustun harflarini tekshirib qayta yoz:\n"
                           + "\n".join(problems[:5]))
-    _style_sheet(sh, data, r0, c0, header_style, col_widths)
+    if appended:
+        _style_sheet(sh, data, r0, c0, False, col_widths)
+        if sh.auto_filter.ref:
+            first = sh.auto_filter.ref.split(":")[0]
+            last_col = coordinate_from_string(sh.auto_filter.ref.split(":")[1])[0]
+            sh.auto_filter.ref = f"{first}:{last_col}{sh.max_row}"
+    else:
+        _style_sheet(sh, data, r0, c0, header_style, col_widths)
     wb.calculation.fullCalcOnLoad = True  # Excel ochilganda formulalar hisoblanadi
     p.parent.mkdir(parents=True, exist_ok=True)
     wb.save(p)
@@ -221,6 +246,11 @@ def excel_write(
             if (want is not None and got != want) and not (isinstance(want, float) and abs(got - want) < 1e-9):
                 return ToolResult(False, f"Tekshiruv xatosi: {i + r0}-qator {j + c0}-ustun: kutilgan {want!r}, yozilgan {got!r}")
     name = rel(p, ctx.workspace)
+    if appended:
+        total = sh.max_row - (1 if header_style else 0)
+        note = ", takroriy sarlavha tashlandi" if skipped_header else ""
+        return ToolResult(True, f"Qoʻshildi: {name} › {sheet} (+{len(data)} ta maʼlumot qatori, jami {total}{note})",
+                          files=[name])
     extra = f", {len(formulas)} ta formula (Excel ochilganda hisoblanadi)" if formulas else ""
     rows = f"sarlavha + {len(data) - 1} ta maʼlumot qatori" if header_style and data else f"{len(data)} ta maʼlumot qatori"
     return ToolResult(True, f"Yozildi va tekshirildi: {name} › {sheet} ({rows}{extra})", files=[name])

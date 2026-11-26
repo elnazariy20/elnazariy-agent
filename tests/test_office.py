@@ -254,3 +254,41 @@ async def test_formula_check_handles_huge_range_fast_and_adds_no_cells(call, ws)
     assert r.ok, r.output
     sh = openpyxl.load_workbook(ws / "m.xlsx").active
     assert sh.max_row == 3 and sh.max_column == 3
+
+
+# ---------- Excel append ----------
+
+async def test_excel_append_keeps_existing_rows(call, ws):
+    first = [["id", "ism"]] + [[i, f"Mijoz {i}"] for i in range(1, 5)]
+    await call("excel_write", path="a.xlsx", sheet="S", data=first)
+    r = await call("excel_write", path="a.xlsx", sheet="S", data=[[5, "Mijoz 5"], [6, "Mijoz 6"], [7, "Mijoz 7"]], append=True)
+    assert r.ok, r.output
+    assert "+3 ta maʼlumot qatori" in r.output and "jami 7" in r.output
+    sh = openpyxl.load_workbook(ws / "a.xlsx")["S"]
+    assert sh.max_row == 8
+    assert [[c.value for c in row] for row in sh.iter_rows(min_row=1, max_row=5)] == first
+    assert sh["B8"].value == "Mijoz 7"
+
+
+async def test_excel_append_skips_repeated_header(call, ws):
+    await call("excel_write", path="b.xlsx", sheet="S", data=[["id", "ism"], [1, "a"]])
+    r = await call("excel_write", path="b.xlsx", sheet="S", data=[["id", "ism"], [2, "b"], [3, "c"]], append=True)
+    assert r.ok, r.output
+    sh = openpyxl.load_workbook(ws / "b.xlsx")["S"]
+    assert sh.max_row == 4
+    assert [sh.cell(i, 1).value for i in range(1, 5)] == ["id", 1, 2, 3]
+    assert "+2 ta maʼlumot qatori" in r.output
+
+
+async def test_excel_append_to_missing_file_creates_it(call, ws):
+    r = await call("excel_write", path="yangi.xlsx", sheet="S", data=[["id", "ism"], [1, "a"]], append=True)
+    assert r.ok, r.output
+    sh = openpyxl.load_workbook(ws / "yangi.xlsx")["S"]
+    assert sh.max_row == 2 and sh["A1"].font.bold and sh["B2"].value == "a"
+
+
+async def test_excel_append_checks_formulas_in_new_rows(call, ws):
+    await call("excel_write", path="c.xlsx", sheet="S", data=[["ism", "son"], ["a", 1]])
+    r = await call("excel_write", path="c.xlsx", sheet="S", data=[["b", 2]], append=True, formulas={"C3": "=A3*2"})
+    assert not r.ok and "Formula xatosi" in r.output
+    assert openpyxl.load_workbook(ws / "c.xlsx")["S"].max_row == 2
