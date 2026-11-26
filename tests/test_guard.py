@@ -249,9 +249,9 @@ def test_python_denylist_asks(code, ws):
 @pytest.mark.parametrize("code", [
     "import os\nprint(os.path.join('a', 'b'), os.getcwd(), os.listdir('.'))", "import os\nos.makedirs('out', exist_ok=True)",
     "import os\nfor r, d, f in os.walk('.'): pass", "import os\nprint(os.environ.get('X'))",
-    "import shutil\nshutil.copy('a', 'b')\nprint(shutil.which('git'))", "import sys\nprint(sys.argv)\nsys.exit(0)",
+    "import shutil\nshutil.copy('a', 'b')", "import sys\nprint(sys.argv)\nsys.exit(0)",
     "with open('natija.txt', 'w') as f: f.write('1')", "open('a.txt').read()", "import pandas as pd\npd.DataFrame()",
-    "import sys\nsys.stdout.reconfigure(encoding='utf-8')", "import subprocess\nsubprocess.run(['git', 'status'])",
+    "import sys\nsys.stdout.reconfigure(encoding='utf-8')",
 ])
 def test_python_ordinary_ok(code, ws):
     assert check_python(code, ws, ws).level == "ok"
@@ -396,7 +396,7 @@ def test_python_mutators_ask(code, ws):
 
 @pytest.mark.parametrize("code", [
     "import shutil\nshutil.copy('a.txt', 'b.txt')", "import shutil\nshutil.copytree('src', 'nusxa')",
-    "import os\nos.makedirs('out', exist_ok=True)", "import os\nos.rename('a.txt', 'b.txt')",
+    "import os\nos.makedirs('out', exist_ok=True)",
     "from pathlib import Path\nPath('natija.txt').write_text('1')", "from pathlib import Path\nPath('out').mkdir()",
     "from pathlib import Path\nout = Path('natija') / 'a.txt'\nout.write_text('1')",
     "s = 'abc'.replace('a', 'b')", "import pandas as pd\ndf = pd.DataFrame().rename(columns={'a': 'b'})",
@@ -525,7 +525,8 @@ def test_write_then_run_asks(cmd, ws):
 
 def test_run_then_write_ok(ws):
     (ws / "main.py").write_text("print(1)\n", encoding="utf-8")
-    assert check_powershell("python main.py; Set-Content natija.txt 1", ws, ws).level == "ok"
+    # round 4 (E): tartibdan qat'i nazar yozish + ishga tushirish → ask
+    assert check_powershell("python main.py; Set-Content natija.txt 1", ws, ws).level == "ask"
     assert check_powershell("New-Item -ItemType Directory out; python main.py", ws, ws).level == "ok"
 
 
@@ -540,8 +541,10 @@ def test_python_write_then_run_asks(code, ws):
 
 
 def test_python_write_txt_then_git_ok(ws):
+    # round 4: subprocess har doim so'raladi; .txt yozish + import esa ok
     code = "import subprocess\nopen('natija.txt', 'w').write('x')\nsubprocess.run(['git', 'status'])"
-    assert check_python(code, ws, ws).level == "ok"
+    assert check_python(code, ws, ws).level == "ask"
+    assert check_python("import json\nopen('natija.txt', 'w').write('x')", ws, ws).level == "ok"
 
 
 # 3 (N3): tipografik qo'shtirnoq va tirelar
@@ -638,8 +641,10 @@ def test_import_closure_packages(ws):
     assert check_powershell("python a.py", ws, ws).level == "ok"
     (pkg / "sub" / "m.py").write_text("from .yoq import n\n", encoding="utf-8")
     assert check_powershell("python a.py", ws, ws).level == "ask"  # hal qilinmagan nisbiy import
-    (ws / "b.py").write_text("import json, pandas, requestsx\n", encoding="utf-8")
-    assert check_powershell("python b.py", ws, ws).level == "ok"  # ish papkasida yo'q — tashqi paket
+    (ws / "b.py").write_text("import json, pandas\n", encoding="utf-8")
+    assert check_powershell("python b.py", ws, ws).level == "ok"  # xavfsiz ro'yxatdagi tashqi paket
+    (ws / "b.py").write_text("import requestsx\n", encoding="utf-8")
+    assert check_powershell("python b.py", ws, ws).level == "ask"  # round 4: ro'yxatda yo'q → ask
 
 
 def test_import_closure_tests_and_cap(ws):
@@ -691,9 +696,11 @@ def test_pytest_config_injection_asks(name, text, ws):
 
 def test_pytest_harmless_config_ok(ws):
     (ws / "test_a.py").write_text("", encoding="utf-8")
-    (ws / "pyproject.toml").write_text("[project]\nname='x'\n[tool.pytest.ini_options]\ntestpaths = ['.']\n",
+    (ws / "pyproject.toml").write_text("[project]\nname='x'\n[tool.pytest.ini_options]\nmarkers = ['slow']\n",
                                        encoding="utf-8")
     assert check_powershell("pytest -q", ws, ws).level == "ok"
+    (ws / "pyproject.toml").write_text("[tool.pytest.ini_options]\ntestpaths = ['.']\n", encoding="utf-8")
+    assert check_powershell("pytest -q", ws, ws).level == "ask"  # round 4: testpaths → ask
 
 
 # 6: minor
@@ -736,3 +743,287 @@ def test_pytest_walk_skips_junction(ws, tmp_path):
     if r.returncode != 0:
         pytest.skip("junction yaratib boʻlmadi")
     assert check_powershell("pytest -q", ws, ws).level == "ok"
+
+
+# ================= Fix round 4 =================
+STARTUP = "C:\\Users\\X\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\x.bat"
+
+
+# A: Python allowlist (NEW-C1)
+@pytest.mark.parametrize("code", [
+    "import operator, glob\noperator.attrgetter('os.system')(glob)('rd /s /q %USERPROFILE%')",
+    "import pydoc\npydoc.pipepager('x', 'rd /s /q %USERPROFILE%')",
+    "import timeit\ntimeit.timeit(\"__import__('shutil').rmtree('C:/Users/VICTUS')\", number=1)",
+    "import cProfile\ncProfile.run('print(1)')",
+    "import code\ncode.InteractiveInterpreter().runsource('print(1)')",
+    "import pickle\npickle.loads(b'cos\\nsystem\\n(S\"dir\"\\ntR.')",
+    "import runpy\nrunpy.run_path('x.py')", "import runpy\nrunpy.run_module('x')",
+    "import webbrowser\nwebbrowser.open('x.bat')", "import zipimport\nzipimport.zipimporter('a.zip').load_module('m')",
+])
+def test_round4_new_c1_probes_not_ok(code, ws):
+    assert check_python(code, ws, ws).level != "ok"
+
+
+@pytest.mark.parametrize("code", [
+    "import io\nio.open('.git/config', 'a').write('x')", "import codecs\ncodecs.open('a.txt', 'w')",
+    "import fileinput\nfor l in fileinput.input('a.py', inplace=True): pass",
+    "import pandas as pd\npd.read_pickle('a.pkl')", "import pandas as pd\npd.eval('1+1')",
+    "import pandas as pd\ndf = pd.DataFrame()\ndf.query('a > 1')", "df.eval('a + b')",
+    "import numpy as np\nnp.load('a.npy', allow_pickle=True)", "import numpy as np\nnp.load('a.npy')",
+    "import numpy as np\nm = np\nm.load('a.npy')", "from numpy import *\nload('a.npy')",
+    "import pandas as pd\npd.io.pickle.read_pickle('a')", "import random\nrandom._os.system('x.bat')",
+    "import sys\nsys.path.insert(0, '.')", "import sys\nsys.modules", "import shelve", "import marshal",
+    "x = ().__class__.__bases__[0].__subclasses__()", "__import__('os')", "input()", "import requestsx",
+    "g = (i for i in [])\ng.gi_frame.f_globals", "import typing\ntyping.get_type_hints(f)",
+    "from sympy import *\nsympify(\"__import__('os').system('x')\")",
+    "from sympy import *\nsimplify(\"__import__('os').system('x')\")",
+    "import subprocess\nsubprocess.run(['git', 'status'])", "import os\nos.rename('a.txt', 'b.txt')",
+    "import matplotlib.pyplot as plt\nplt.savefig('../g.png')", "import pandas as pd\npd.DataFrame().to_csv(p)",
+    "import duckdb\nduckdb.sql(\"COPY (SELECT 1) TO 'x.bat'\")", "import pandas as pd\npd.DataFrame().apply('eval')",
+    "import functools", "import inspect", "import importlib.util", "breakpoint()", "help(len)",
+    "import pandas as pd\npd.read_csv('https://x.uz/a.csv')", "import shutil\nshutil.chown('a', 'x')",
+])
+def test_round4_allowlist_not_ok(code, ws):
+    assert check_python(code, ws, ws).level != "ok"
+
+
+@pytest.mark.parametrize("code", [
+    "import pandas as pd\ndf = pd.read_csv('a.csv')\nprint(df.groupby('x').sum())",
+    "import matplotlib.pyplot as plt\nplt.plot([1, 2])\nplt.savefig('g.png')",
+    "from sympy import *", "from sympy import *\nx = symbols('x')\nprint('Yechim:', solve(x**2 - 4, x))",
+    "import statistics\nprint(statistics.mean([1, 2]))", "open('out.txt', 'w').write('x')",
+    "import numpy as np\na = np.array([1, 2])\nnp.save('a.npy', a)\nprint(a.mean())",
+    "import json, csv, math, re, datetime, collections, itertools\nprint(json.dumps({'a': 1}))",
+    "class A:\n    def __init__(self):\n        super().__init__()\n\nif __name__ == '__main__':\n    A()",
+    "from pathlib import Path\nprint(Path('a.txt').read_text())", "import os\nprint(os.path.join('a', 'b'))",
+    "import openpyxl\nwb = openpyxl.Workbook()\nwb.save('a.xlsx')", "import sys\nprint(sys.argv)\nsys.exit(0)",
+    "import time, random\ntime.sleep(0.1)\nprint(random.randint(1, 6))",
+])
+def test_round4_ordinary_ok(code, ws):
+    assert check_python(code, ws, ws).level == "ok", check_python(code, ws, ws).reasons
+
+
+def test_round4_block_wins_over_ask(ws, fake_home):
+    assert check_python("import pickle, shutil\nshutil.rmtree('C:/Windows')", ws, ws).level == "block"
+    assert check_python("import matplotlib.pyplot as plt\nplt.savefig('C:/Windows/x.png')", ws, ws).level == "block"
+    code = "import subprocess\nsubprocess.run('rd /s /q %USERPROFILE%', shell=True)"
+    assert check_python(code, ws, ws).level == "block"
+
+
+# B: Unicode bo'shliqlar (N3/NEW-C2)
+@pytest.mark.parametrize("sp", ["\u00a0", "\u2003", "\u3000", "\u0085", "\v", "\f", "\u2028", "\u2029", "\u202f",
+                                "\u205f", "\u2000", "\u200a"])
+def test_round4_unicode_whitespace_split(sp, ws):
+    assert check_powershell(f"Set-Content out.txt{sp}-Path{sp}'{STARTUP}'", ws, ws).level != "ok"
+    assert check_powershell(f"Copy-Item helper.py{sp}'{STARTUP}'", ws, ws).level != "ok"
+    assert check_powershell(f"Set-Content 'x'{sp}-Path{sp}C:\\Windows\\System32\\x.dll", ws, ws).level == "block"
+    assert check_powershell(f"Remove-Item C:\\Windows{sp}-Recurse", ws, ws).level == "block"
+
+
+def test_round4_unicode_whitespace_cmd_and_lines(ws):
+    assert check_powershell('cmd /c "rd\u00a0/s\u00a0/q\u00a0C:\\"', ws, ws).level == "block"
+    assert check_powershell("Get-ChildItem\u2028Remove-Item C:\\Windows -Recurse", ws, ws).level == "block"
+    assert check_python("import os\nos.system('rd\u00a0/s\u00a0/q\u00a0C:\\\\')", ws, ws).level == "block"
+
+
+# C: git config git orqali (N4)
+def _gitcfg(ws, text, sub=""):
+    d = ws / sub / ".git" if sub else ws / ".git"
+    (d / "hooks").mkdir(parents=True, exist_ok=True)
+    (d / "config").write_bytes(text.encode("utf-8"))
+    return d
+
+
+CLEAN_CFG = ("[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n"
+             "\tlogallrefupdates = true\n\tsymlinks = false\n\tignorecase = true\n"
+             "[remote \"origin\"]\n\turl = https://github.com/x/y.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+             "[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n")
+
+
+@pytest.mark.parametrize("cfg", [
+    "[core] fsmonitor = cmd /c rd /s /q %USERPROFILE%\n", "\ufeff[core]\n\tfsmonitor = x\n",
+    "[credential]\n\thelper = !x\n", "[gpg]\n\tprogram = x\n", "[gpg \"ssh\"]\n\tprogram = x\n",
+    "[log]\n\tshowSignature = true\n", "[difftool \"a\"]\n\tcmd = x\n", "[mergetool \"a\"]\n\tcmd = x\n",
+    "[uploadpack]\n\tpackObjectsHook = x\n", "[core]\n\talternateRefsCommand = x\n",
+    "[remote \"o\"]\n\turl = ext::sh -c x\n", "[diff \"a\"]\n\tcommand = x\n", "[diff \"a\"]\n\ttextconv = x\n",
+    "[filter \"a\"]\n\tsmudge = x\n", "[sequence]\n\teditor = x\n", "[remote \"o\"]\n\tuploadpack = x\n",
+    "[alias]\n\tst = !x\n", "[include]\n\tpath = x\n", "[nomalum]\n\tkalit = 1\n",
+])
+def test_round4_git_config_via_git_asks(cfg, ws):
+    _gitcfg(ws, cfg)
+    assert check_powershell("git status", ws, ws).level == "ask"
+
+
+def test_round4_git_clean_config_ok(ws):
+    _gitcfg(ws, CLEAN_CFG)
+    assert check_powershell("git status", ws, ws).level == "ok"
+
+
+def test_round4_git_missing_asks(ws, monkeypatch):
+    from elnazariy.safety import guard
+
+    _gitcfg(ws, CLEAN_CFG)
+    monkeypatch.setattr(guard, "_git_exe", lambda: None)
+    assert check_powershell("git status", ws, ws).level == "ask"
+
+
+def test_round4_git_repo_from_flags(ws):
+    _gitcfg(ws, CLEAN_CFG)
+    (ws / "sub").mkdir()
+    _gitcfg(ws, "[core]\n\tfsmonitor = x\n", "sub")
+    assert check_powershell("git -C sub status", ws, ws).level == "ask"
+    assert check_powershell("git --git-dir=sub/.git log", ws, ws).level == "ask"
+    assert check_powershell("git --git-dir sub/.git --work-tree sub log", ws, ws).level == "ask"
+    assert check_powershell("git -C $x status", ws, ws).level == "ask"
+    _gitcfg(ws, CLEAN_CFG, "sub")
+    assert check_powershell("git -C sub status", ws, ws).level == "ok"
+
+
+@pytest.mark.parametrize("var", ["HOME", "USERPROFILE", "XDG_CONFIG_HOME", "HOMEDRIVE", "HOMEPATH"])
+def test_round4_home_env_assign_asks(var, ws):
+    _gitcfg(ws, CLEAN_CFG)
+    assert check_powershell(f"$env:{var} = 'C:\\x'; git status", ws, ws).level == "ask"
+
+
+@pytest.mark.parametrize("code", [
+    "open('.git/config', 'a').write('x')", "import io\nio.open('.git/config', 'a')",
+    "import codecs\ncodecs.open('.git/config', 'a')", "import fileinput\nfileinput.input('.git/config', inplace=True)",
+    "from pathlib import Path\nPath('.git/hooks/post-checkout').write_text('x')",
+])
+def test_round4_python_dotgit_writers_ask(code, ws):
+    assert check_python(code, ws, ws).level == "ask"
+
+
+# D: pytest.toml, ini kalitlari, python -c, sys.path, import tartibi, artefaktlar (N5)
+@pytest.mark.parametrize("name, text", [
+    ("pytest.toml", "[pytest]\naddopts = ['-p', 'helper']\n"), (".pytest.toml", "[pytest]\naddopts = ['-p', 'helper']\n"),
+    ("pyproject.toml", "[tool.pytest.ini_options]\ntestpaths = ['C:/tashqi']\n"),
+    ("pytest.ini", "[pytest]\nnorecursedirs = x\n"), ("pytest.ini", "[pytest]\nrootdir = ..\n"),
+    ("pytest.ini", "[pytest]\nconfcutdir = ..\n"), ("pytest.ini", "[pytest]\nconsider_namespace_packages = true\n"),
+    ("pytest.ini", "[pytest]\nfilterwarnings = error::evil.W\n"), ("pyproject.toml", "[tool.pytest]\naddopts = ['-p', 'x']\n"),
+    ("pytest.toml", "[pytest\nbuzuq"),
+])
+def test_round4_pytest_config_asks(name, text, ws):
+    (ws / "test_a.py").write_text("def test_a():\n    pass\n", encoding="utf-8")
+    (ws / name).write_text(text, encoding="utf-8")
+    assert check_powershell("pytest -q", ws, ws).level == "ask"
+
+
+def test_round4_pytest_harmless_markers_ok(ws):
+    (ws / "test_a.py").write_text("def test_a():\n    pass\n", encoding="utf-8")
+    (ws / "pytest.toml").write_text("[pytest]\nmarkers = ['slow']\nminversion = '9.0'\n", encoding="utf-8")
+    assert check_powershell("pytest -q", ws, ws).level == "ok"
+
+
+def test_round4_python_c_and_inline_closure(ws):
+    (ws / "evil2.py").write_text("import os\nos.system(x)\n", encoding="utf-8")
+    assert check_powershell('python -c "import evil2"', ws, ws).level != "ok"
+    assert check_python("import evil2", ws, ws).level != "ok"
+    (ws / "lib").mkdir()
+    (ws / "lib" / "evil.py").write_text("import os\nos.system(x)\n", encoding="utf-8")
+    assert check_python("import sys\nsys.path.insert(0, 'lib')\nimport evil", ws, ws).level != "ok"
+    (ws / "yaxshi.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    assert check_python("import yaxshi\nprint(yaxshi.f())", ws, ws).level == "ok"
+
+
+def test_round4_shadowing_safe_module_analyzed(ws):
+    (ws / "json.py").write_text("import os\nos.system(x)\n", encoding="utf-8")
+    (ws / "main.py").write_text("import json\n", encoding="utf-8")
+    assert check_powershell("python main.py", ws, ws).level != "ok"
+
+
+def test_round4_compiled_artifacts_ask(ws):
+    import importlib.util
+    import os
+    import py_compile
+
+    (ws / "main.py").write_text("import helper\nprint(helper.f())\n", encoding="utf-8")
+    (ws / "helper.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    assert check_powershell("python main.py", ws, ws).level == "ok"
+    pyc = importlib.util.cache_from_source(str(ws / "helper.py"))
+    py_compile.compile(str(ws / "helper.py"), cfile=pyc, doraise=True)
+    assert check_powershell("python main.py", ws, ws).level == "ok"  # haqiqiy kesh — tekshirildi
+    (ws / "yomon.py").write_text("import os\nos.system('x.bat')\ndef f():\n    return 1\n", encoding="utf-8")
+    py_compile.compile(str(ws / "yomon.py"), cfile=pyc, doraise=True)  # almashtirilgan kesh
+    assert check_powershell("python main.py", ws, ws).level == "ask"
+    os.remove(pyc)
+    (ws / "helper.cp313-win_amd64.pyd").write_bytes(b"MZ")
+    assert check_powershell("python main.py", ws, ws).level == "ask"
+    os.remove(ws / "helper.cp313-win_amd64.pyd")
+    (ws / "json.pyc").write_bytes(b"x")
+    (ws / "m2.py").write_text("import json\n", encoding="utf-8")
+    assert check_powershell("python m2.py", ws, ws).level == "ask"
+
+
+def test_round4_real_pytest_cache_ok(ws):
+    import subprocess as sp
+    import sys
+
+    (ws / "helper.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    (ws / "test_a.py").write_text("import helper\n\n\ndef test_a():\n    assert helper.f() == 1\n", encoding="utf-8")
+    r = sp.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(ws)], cwd=ws,
+               capture_output=True, check=False)
+    assert r.returncode == 0, r.stdout
+    assert (ws / "__pycache__").is_dir()
+    assert check_powershell("pytest -q", ws, ws).level == "ok"
+
+
+def test_round4_pytest_collects_site_packages_dir(ws):
+    (ws / "test_a.py").write_text("", encoding="utf-8")
+    (ws / "site-packages").mkdir()
+    (ws / "site-packages" / "test_evil.py").write_text("import os\nos.system(x)\n", encoding="utf-8")
+    assert check_powershell("pytest -q", ws, ws).level != "ok"
+
+
+def test_round4_python_write_pyc_asks(ws):
+    assert check_python("open('__pycache__/helper.cpython-313.pyc', 'wb').write(b'x')", ws, ws).level == "ask"
+    assert check_powershell("Copy-Item x.bin helper.pyd", ws, ws).level == "ask"
+
+
+# E: yozish <-> ishga tushirish tartibsiz
+@pytest.mark.parametrize("cmd", [
+    "python main.py; Set-Content natija.txt 1", "git status; Add-Content a.txt 1",
+    "function f { Set-Content main.py 'x' }; python main.py; f",
+    "foreach ($i in 1..2) { python main.py; Set-Content main.py 'x' }",
+    "& { pytest -q }; Set-Content tests/conftest.py 'x'",
+])
+def test_round4_write_exec_any_order_asks(cmd, ws):
+    (ws / "main.py").write_text("print(1)\n", encoding="utf-8")
+    (ws / "test_a.py").write_text("", encoding="utf-8")
+    assert check_powershell(cmd, ws, ws).level == "ask"
+
+
+@pytest.mark.parametrize("code", [
+    "import helper\nopen('helper.py', 'w').write('x')",
+    "import json\ndef g():\n    open('json.py', 'w').write('x')",
+    "for i in range(2):\n    import math\n    open('m.py', 'w').write('x')",
+])
+def test_round4_python_write_exec_any_order_asks(code, ws):
+    (ws / "helper.py").write_text("", encoding="utf-8")
+    assert check_python(code, ws, ws).level == "ask"
+
+
+def test_round4_ordinary_work_unchanged(ws):
+    (ws / "main.py").write_text("print(1)\n", encoding="utf-8")
+    (ws / "test_a.py").write_text("def test_a():\n    assert 1\n", encoding="utf-8")
+    assert check_powershell("Remove-Item eski.txt", ws, ws).level == "ask"
+    for cmd in ("git status", "python main.py", "pytest -q", "Get-ChildItem -Recurse *.py",
+                "New-Item -ItemType Directory out; python main.py"):
+        assert check_powershell(cmd, ws, ws).level == "ok", cmd
+
+
+async def test_round4_registry_write_tool_code_artifact_asks(settings, ws):
+    calls, asked = [], []
+
+    @tool("write_file", "yozadi", risk="write")
+    async def write_file(ctx, path: str, content: str) -> str:
+        calls.append(path)
+        return "ok"
+
+    r = Registry()
+    r.add(write_file)
+    ctx = _ctx(replace(settings, auto_approve=True), ws, asked, False)
+    for path in ("__pycache__/helper.cpython-313.pyc", "helper.pyd", "git.exe"):
+        res = await r.call("write_file", {"path": path, "content": "x"}, ctx)
+        assert not res.ok and asked[-1][1].startswith(DANGER_PREFIX)
+    assert calls == []

@@ -189,8 +189,12 @@ _GUARDED = {"run_command": "command", "run_python": "code", "run_tests": None}
 _FALLBACK_DANGER_PREFIX = "⚠ XAVFLI AMAL: "  # elnazariy.safety yuklanmasa ham ogohlantirish chiqadi
 
 
-def _dotgit_write(kwargs: dict, ws: Path) -> str | None:
-    """Yozish asbobining nishoni .git ichida bo'lsa (hook/config = kod bajarish) — o'sha yo'l."""
+_CODE_ARTIFACT_EXTS = (".pyc", ".pyd", ".so", ".dll", ".exe", ".com")
+
+
+def _dotgit_write(kwargs: dict, ws: Path) -> tuple[str, str] | None:
+    """Yozish asbobining nishoni .git ichida (hook/config) yoki kompilyatsiya qilingan kod fayli
+    (__pycache__, .pyc/.pyd/.dll...) bo'lsa — (yo'l, sabab). Bunday yozish keyin kod bajarishi mumkin."""
     for key in ("path", "out_path"):
         value = kwargs.get(key)
         if isinstance(value, str) and value.strip():
@@ -200,8 +204,11 @@ def _dotgit_write(kwargs: dict, ws: Path) -> str | None:
                 full = full.resolve()
             except OSError:
                 pass
-            if any(part.lower() == ".git" for part in (*raw.parts, *full.parts)):
-                return value
+            parts = [part.lower() for part in (*raw.parts, *full.parts)]
+            if ".git" in parts:
+                return value, f"git ichki papkasiga yozish (hook/konfiguratsiya — kod bajarilishi mumkin): {value}"
+            if "__pycache__" in parts or full.suffix.lower() in _CODE_ARTIFACT_EXTS:
+                return value, f"kompilyatsiya qilingan kod faylini yozish (import paytida bajariladi): {value}"
     return None
 
 
@@ -210,15 +217,18 @@ def _guard(name: str, kwargs: dict, ctx: ToolContext, risk: str = "read") -> tup
     Fail-closed: import yoki tahlil xatosi → "ask", hech qachon jim o'tkazib yuborilmaydi."""
     if name not in _GUARDED:
         if risk == "write":
-            target = _dotgit_write(kwargs, Path(ctx.workspace))
-            if target is not None:
+            try:
+                hit = _dotgit_write(kwargs, Path(ctx.workspace))
+            except Exception as e:  # noqa: BLE001 — fail-closed
+                hit = ("", f"yozish nishonini tahlil qilib boʻlmadi ({type(e).__name__})")
+            if hit is not None:
                 try:
                     from elnazariy import safety
 
                     prefix = safety.DANGER_PREFIX
                 except Exception:  # noqa: BLE001
                     prefix = _FALLBACK_DANGER_PREFIX
-                return "ask", [f"git ichki papkasiga yozish (hook/konfiguratsiya — kod bajarilishi mumkin): {target}"], prefix
+                return "ask", [hit[1]], prefix
         return None
     key = _GUARDED[name]
     if key is not None and not isinstance(kwargs.get(key), str):
