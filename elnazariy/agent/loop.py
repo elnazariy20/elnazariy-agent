@@ -11,6 +11,7 @@ import json
 import os
 import re
 import traceback
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
@@ -160,6 +161,7 @@ class Agent:
             await emit(Error(f"Ichki xato ({type(e).__name__}): {e}"))
 
     async def _loop(self, user_text: str, ctx: ToolContext, emit: Emit, images=None) -> None:
+        ctx.turn_id = uuid.uuid4().hex[:12]  # checkpointlar navbat bo'yicha guruhlanadi (undo_changes)
         message = {"role": "user", "content": annotate(user_text)}
         if images:
             message["images"] = list(images)  # yo'llar; base64 ga Ollama mijozi o'giradi

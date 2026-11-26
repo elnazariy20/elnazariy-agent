@@ -35,6 +35,8 @@ class ToolContext:
     emit: Callable[[Any], Awaitable[None]]
     # joriy Agent (delegate kabi asboblar uchun); Agent.run o'rnatadi
     agent: Any = None
+    # joriy navbat identifikatori (Agent._loop o'rnatadi); bo'sh bo'lsa checkpoint olinmaydi
+    turn_id: str = ""
 
 
 @dataclass
@@ -250,6 +252,41 @@ def _guard(name: str, kwargs: dict, ctx: ToolContext, risk: str = "read") -> tup
         return "ask", [f"buyruqni tahlil qilib boʻlmadi ({type(e).__name__})"], _FALLBACK_DANGER_PREFIX
 
 
+_NO_SNAPSHOT = {"undo_changes"}  # o'zini nusxalab o'zini qaytarish halqasi bo'lmasin
+
+
+def _snapshot_targets(kwargs: dict, ctx: ToolContext) -> None:
+    """Yozish asbobi nishonlarining (path, out_path, paths[]) holatini handlerdan OLDIN saqlaydi.
+    Xato asbobni to'xtatmaydi, lekin stderr'ga yoziladi."""
+    from elnazariy.tools.paths import resolve_path
+
+    values = [kwargs.get("path"), kwargs.get("out_path")]
+    extra = kwargs.get("paths")
+    values += list(extra) if isinstance(extra, (list, tuple)) else [extra]
+    targets = []
+    for value in values:
+        if not isinstance(value, str) or not value.strip():
+            continue
+        try:
+            targets.append(resolve_path(value, ctx.workspace, write=True))
+        except (PermissionError, OSError, ValueError):
+            continue  # asbobning o'zi rad etadi
+    if not targets:
+        return
+    try:
+        from elnazariy.safety.checkpoints import CheckpointStore
+
+        store = CheckpointStore(Path(ctx.settings.home) / "checkpoints")
+    except Exception as e:  # noqa: BLE001
+        print(f"[elnazariy] checkpoint ochilmadi: {type(e).__name__}: {e}", file=sys.stderr)
+        return
+    for target in targets:
+        try:
+            store.snapshot(ctx.session_id, ctx.turn_id, target)
+        except Exception as e:  # noqa: BLE001 — nusxa xatosi yozishni to'xtatmaydi
+            print(f"[elnazariy] checkpoint olinmadi: {target}: {type(e).__name__}: {e}", file=sys.stderr)
+
+
 class Registry:
     def __init__(self):
         self._tools: dict[str, ToolSpec] = {}
@@ -313,6 +350,9 @@ class Registry:
             and not await ctx.approve(name, _summary(name, kwargs))
         ):
             return rejected
+
+        if spec.risk == "write" and ctx.turn_id and name not in _NO_SNAPSHOT:
+            await asyncio.to_thread(_snapshot_targets, kwargs, ctx)
 
         try:
             if spec.external:
