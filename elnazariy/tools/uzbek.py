@@ -146,12 +146,19 @@ def _default_out(p: Path, to: str) -> Path:
     return p.with_name(f"{p.stem}_{to}{p.suffix}")
 
 
+def _convert_default_target(kw: dict) -> list[str]:
+    if kw.get("path") and kw.get("to") and not kw.get("out_path"):
+        return [str(_default_out(Path(kw["path"]), kw["to"]))]
+    return []
+
+
 @tool(
     "word_convert",
     "Butun Word (.docx) hujjatni kirill↔lotin oʻgiradi, formatlash saqlanadi. Asl fayl oʻzgarmaydi — "
     "natija yangi faylga yoziladi (standart: nom_lotin.docx).",
     risk="write",
     params={"path": "fayl.docx", "to": "lotin yoki kirill", "out_path": "natija fayli (ixtiyoriy)"},
+    targets=_convert_default_target,
 )
 def word_convert(ctx, path: str, to: Literal["lotin", "kirill"], out_path: str | None = None) -> ToolResult:
     from docx import Document
@@ -188,6 +195,7 @@ def word_convert(ctx, path: str, to: Literal["lotin", "kirill"], out_path: str |
     "Asl fayl oʻzgarmaydi — natija yangi faylga.",
     risk="write",
     params={"path": "fayl.xlsx", "to": "lotin yoki kirill", "out_path": "natija fayli (ixtiyoriy)"},
+    targets=_convert_default_target,
 )
 def excel_convert(ctx, path: str, to: Literal["lotin", "kirill"], out_path: str | None = None) -> ToolResult:
     import openpyxl

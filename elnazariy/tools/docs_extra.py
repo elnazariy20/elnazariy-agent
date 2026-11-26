@@ -213,8 +213,11 @@ def _norm(s: str) -> str:
     return re.sub(r"\s+", "", s)
 
 
-@tool("pdf_export", "docx/xlsx/md/txt → PDF.",
-      risk="write")
+def _pdf_default_target(kw: dict) -> list[str]:
+    return [str(Path(kw["path"]).with_suffix(".pdf"))] if kw.get("path") and not kw.get("out_path") else []
+
+
+@tool("pdf_export", "docx/xlsx/md/txt → PDF.", risk="write", targets=_pdf_default_target)
 def pdf_export(ctx, path: str, out_path: str | None = None) -> ToolResult:
     from pypdf import PdfReader
     from reportlab.lib.pagesizes import A4

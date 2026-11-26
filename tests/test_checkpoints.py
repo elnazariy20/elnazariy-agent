@@ -554,3 +554,40 @@ def test_invalid_structure_turns_json_is_corrupt(store, ws, capsys):
     store.prune()
     assert not (store.root / "s" / "t1").exists()
     assert "buzuq" in capsys.readouterr().err
+
+
+async def test_pdf_export_default_output_is_checkpointed(settings, ws, bin_):
+    from elnazariy.tools import docs_extra
+
+    reg = Registry()
+    for fn in collect_tools(docs_extra) + collect_tools(undo):
+        reg.add(fn)
+    (ws / "hisobot.txt").write_text("Salom dunyo hisobot", encoding="utf-8")
+    old = b"%PDF-eski-foydalanuvchi-fayli"
+    (ws / "hisobot.pdf").write_bytes(old)
+    res = await reg.call("pdf_export", {"path": "hisobot.txt"}, _ctx(settings, ws, "t1"))
+    assert res.ok, res.output
+    assert (ws / "hisobot.pdf").read_bytes() != old
+    res = await reg.call("undo_changes", {}, _ctx(settings, ws, "t2"))
+    assert res.ok, res.output
+    assert (ws / "hisobot.pdf").read_bytes() == old
+
+
+async def test_word_convert_default_output_is_checkpointed(settings, ws, bin_):
+    from docx import Document
+
+    from elnazariy.tools import uzbek
+
+    reg = Registry()
+    for fn in collect_tools(uzbek) + collect_tools(undo):
+        reg.add(fn)
+    d = Document()
+    d.add_paragraph("Салом")
+    d.save(str(ws / "x.docx"))
+    d.save(str(ws / "x_lotin.docx"))
+    old = (ws / "x_lotin.docx").read_bytes()
+    res = await reg.call("word_convert", {"path": "x.docx", "to": "lotin"}, _ctx(settings, ws, "t1"))
+    assert res.ok, res.output
+    assert (ws / "x_lotin.docx").read_bytes() != old
+    assert (await reg.call("undo_changes", {}, _ctx(settings, ws, "t2"))).ok
+    assert (ws / "x_lotin.docx").read_bytes() == old

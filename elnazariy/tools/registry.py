@@ -50,6 +50,8 @@ class ToolSpec:
     # Python funksiya asboblari: parametr nomi -> (tur, standart qiymat bormi)
     signature: dict[str, tuple[Any, bool]] | None = None
     external: bool = False
+    # standart (argumentda berilmagan) chiqish yoʻllari: checkpoint handlerdan OLDIN ularni ham koʻrishi uchun
+    targets: Callable[[dict], list[str]] | None = None
 
 
 def truncate(text: str, limit: int = OUTPUT_LIMIT) -> str:
@@ -111,12 +113,13 @@ def _build_schema(fn, params: dict[str, str]) -> tuple[dict, dict]:
     return {"type": "object", "properties": props, "required": required}, signature
 
 
-def tool(name: str, description: str, risk: Risk = "read", params: dict[str, str] | None = None):
+def tool(name: str, description: str, risk: Risk = "read", params: dict[str, str] | None = None,
+         targets: Callable[[dict], list[str]] | None = None):
     """Funksiyani asbob sifatida belgilaydi. Birinchi argument doim ctx (ToolContext)."""
 
     def wrap(fn):
         schema, signature = _build_schema(fn, params or {})
-        fn.__tool__ = ToolSpec(name, description, risk, schema, fn, signature)
+        fn.__tool__ = ToolSpec(name, description, risk, schema, fn, signature, targets=targets)
         return fn
 
     return wrap
@@ -263,7 +266,7 @@ def _guard(name: str, kwargs: dict, ctx: ToolContext, risk: str = "read") -> tup
 _NO_SNAPSHOT = {"undo_changes"}  # o'zini nusxalab o'zini qaytarish halqasi bo'lmasin
 
 
-def _snapshot_targets(name: str, kwargs: dict, ctx: ToolContext) -> None:
+def _snapshot_targets(name: str, kwargs: dict, ctx: ToolContext, targets=None) -> None:
     """Yozish asbobi nishonlarining (path, out_path, paths[]) holatini handlerdan OLDIN saqlaydi.
     Havola (symlink/junction) bo'lsa — havolaning o'zi yoziladi, manzili nusxalanmaydi. Papka nusxasi faqat
     delete_path uchun. Xato asbobni to'xtatmaydi, lekin stderr'ga yoziladi."""
@@ -274,6 +277,11 @@ def _snapshot_targets(name: str, kwargs: dict, ctx: ToolContext) -> None:
     values = [kwargs.get("path"), kwargs.get("out_path"), kwargs.get("dest")]
     extra = kwargs.get("paths")
     values += list(extra) if isinstance(extra, (list, tuple)) else [extra]
+    if targets is not None:
+        try:
+            values += list(targets(kwargs))
+        except Exception:  # noqa: BLE001 — nishonni aniqlab boʻlmasa, asbobning oʻzi xato beradi
+            pass
     ws = Path(ctx.workspace).resolve()
     is_delete = name == "delete_path"
     store = CheckpointStore(Path(ctx.settings.home) / "checkpoints")
@@ -365,7 +373,7 @@ class Registry:
             return rejected
 
         if spec.risk == "write" and ctx.turn_id and name not in _NO_SNAPSHOT:
-            await asyncio.to_thread(_snapshot_targets, name, kwargs, ctx)
+            await asyncio.to_thread(_snapshot_targets, name, kwargs, ctx, spec.targets)
 
         try:
             if spec.external:
