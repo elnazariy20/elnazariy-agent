@@ -28,10 +28,12 @@ RULES = [
     "Faylni oʻzgartirishdan oldin uni oʻqi, keyin natijani tekshir.",
     "Bag yoki zaiflik izlashda avval lint va security_scan, keyin kodni oʻqib tasdiqla.",
     "Bilmasang — bilmayman de, uydirma.",
+    "Oʻchirish faqat delete_path bilan (Savatga tushadi). Nimani oʻchirish aniq boʻlmasa («uni oʻchir», oldin hech "
+    "narsa tilga olinmagan) — oʻchirma, soʻra.",
 ]
 
 TOOL_GUIDE = """\
-- Fayllar: list_dir, glob, grep, read_file; oʻzgartirish: edit_file, write_file; papka: make_dir
+- Fayllar: list_dir, glob, grep, read_file; oʻzgartirish: edit_file, write_file; papka: make_dir; oʻchirish: delete_path (Savatga)
 - Katta loyiha/hujjatlarda maʼno boʻyicha qidirish: search_docs (indeks: index_folder)
 - Matematika: math_solve (tenglama, integral, hosila, limit, matritsa…); murakkab hisob/grafik: run_python
 - Jadvallar (CSV/Excel, millionlab qator): data_profile → data_query (SQL) → natijani faylga: data_export
