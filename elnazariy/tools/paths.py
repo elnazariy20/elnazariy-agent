@@ -71,6 +71,18 @@ def resolve_path(p: str, workspace: Path, write: bool) -> Path:
     raise PermissionError(f"Ruxsat yoʻq: {p} — faqat {where} ichida ishlash mumkin ({ws})")
 
 
+def protect_cache(workspace: Path, name: str = ".elnazariy_cache") -> None:
+    """Kesh papkasiga `.gitignore` (*) yozadi: git_commit (add -A) skrinshot/sahifa rasmlarini commitga qoʻshmasin."""
+    root = Path(workspace) / name
+    try:
+        if root.is_dir() and not root.is_symlink():
+            gi = root / ".gitignore"
+            if not gi.exists():
+                gi.write_text("*\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def rel(path: Path, workspace: Path) -> str:
     """Foydalanuvchiga ko'rsatish uchun nisbiy yo'l (/ bilan)."""
     try:

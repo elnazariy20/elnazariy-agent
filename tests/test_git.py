@@ -181,3 +181,19 @@ async def test_diff_is_truncated_for_model(call, repo):
     (repo / "a.py").write_text("\n".join(f"q{i}" for i in range(5000)), encoding="utf-8")
     r = await call(repo)("git_diff")
     assert len(r.output) < 9000
+
+
+async def test_commit_all_skips_screenshot_cache(call, repo, monkeypatch):
+    from PIL import Image
+
+    from elnazariy.tools import screen
+
+    monkeypatch.setattr(screen.ImageGrab, "grab", lambda all_screens=True: Image.new("RGB", (20, 20), "white"))
+    ctx = ToolContext(None, repo, "s", None, None)  # screen_capture faqat workspace ni ishlatadi
+    assert screen.screen_capture(ctx).ok
+    (repo / "b.py").write_text("y = 3\n", encoding="utf-8")
+    r = await call(repo)("git_commit", message="b")
+    assert r.ok
+    assert "ekran_" not in git(repo, "ls-files")
+    assert ".elnazariy_cache" not in git(repo, "ls-files")
+    assert git(repo, "status", "--porcelain") == ""

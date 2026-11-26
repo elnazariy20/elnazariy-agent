@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from elnazariy.tools.paths import rel, resolve_path
+from elnazariy.tools.paths import protect_cache, rel, resolve_path
 from elnazariy.tools.registry import ToolResult, tool
 
 MAX_PAGES = 30
@@ -116,6 +116,7 @@ def pdf_page_image(ctx, path: str, page: int = 1) -> ToolResult:
     finally:
         doc.close()
     out.parent.mkdir(parents=True, exist_ok=True)
+    protect_cache(ctx.workspace, CACHE_DIR)
     image.save(out)
     name = rel(out, ctx.workspace)
     return ToolResult(True, f"Sahifa {page}/{total} rasmga aylantirildi: {name}. Endi view_image(path='{name}') bilan oʻqi.",

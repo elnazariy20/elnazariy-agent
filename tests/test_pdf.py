@@ -143,3 +143,10 @@ def test_rag_extracts_pdf_text(tmp_path):
 
     make_text_pdf(tmp_path / "h.pdf", ["Qidiruv uchun matn"])
     assert "Qidiruv uchun matn" in extract_text(tmp_path / "h.pdf")
+
+
+async def test_page_image_cache_has_gitignore(call, tmp_path):
+    make_text_pdf(tmp_path / "h.pdf", ["x"])
+    r = await call("pdf_page_image", path="h.pdf", page=1)
+    assert r.ok, r.output
+    assert (tmp_path / pdf.CACHE_DIR / ".gitignore").read_text(encoding="utf-8").strip() == "*"

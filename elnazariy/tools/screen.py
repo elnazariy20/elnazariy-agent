@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageGrab
 
-from elnazariy.tools.paths import resolve_path
+from elnazariy.tools.paths import protect_cache, resolve_path
 from elnazariy.tools.registry import ToolResult, tool
 
 MAX_SIDE = 2560
@@ -62,6 +62,7 @@ def screen_capture(ctx) -> ToolResult:
         img = img.resize((max(1, round(img.width * k)), max(1, round(img.height * k))), Image.LANCZOS)
     out_dir = Path(ctx.workspace) / ".elnazariy_cache" / "ekran"
     out_dir.mkdir(parents=True, exist_ok=True)
+    protect_cache(ctx.workspace)
     out = out_dir / f"ekran_{time.strftime('%Y%m%d_%H%M%S')}.png"
     img.convert("RGB").save(out)
     return ToolResult(True, f"Ekran saqlandi: {out} ({img.width}x{img.height}). view_image bilan koʻr.")
