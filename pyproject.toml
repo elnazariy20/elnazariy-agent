@@ -28,6 +28,7 @@ dependencies = [
     "bandit>=1.7",
     "pip-audit>=2.7",
     "psutil>=5.9",
+    "libzim>=3.4",
     "mcp>=1.9,<2",  # 2.x da API o'zgargan (FastMCP -> MCPServer); 1.x barqaror
 ]
 

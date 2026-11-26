@@ -39,6 +39,8 @@ class Settings:
     stt_device: str = "auto"             # auto | cpu
     tts_model: str = "silero/v5_cis_base.pt"
     tts_speaker: str = "uzb_saida"
+    # Oflayn Vikipediya (Kiwix ZIM) papkasi; boʻsh = oʻrnatilmagan
+    wiki_dir: str = ""
 
 
 def voice_dir(settings: Settings) -> Path:
