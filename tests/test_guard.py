@@ -1209,3 +1209,18 @@ def test_cache_same_size_same_mtime_swap_reevaluated(ws):
     assert h.stat().st_size == st.st_size
     os.utime(h, ns=(st.st_atime_ns, st.st_mtime_ns))
     assert check_powershell("python main.py", ws, ws).level == "ask"
+
+
+async def test_registry_zip_extract_dest_in_dotgit_asks_in_auto(settings, ws):
+    asked = []
+
+    @tool("zip_extract", "ochadi", risk="write")
+    async def zip_extract(ctx, path: str, dest: str = ".") -> str:
+        return "ok"
+
+    r = Registry()
+    r.add(zip_extract)
+    ctx = _ctx(replace(settings, auto_approve=True), ws, asked, True)
+    assert (await r.call("zip_extract", {"path": "a.zip", "dest": "out"}, ctx)).ok and asked == []
+    res = await r.call("zip_extract", {"path": "a.zip", "dest": ".git/hooks"}, ctx)
+    assert res.ok and len(asked) == 1 and asked[0][1].startswith(DANGER_PREFIX)

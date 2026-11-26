@@ -133,3 +133,14 @@ def test_zip_create_skips_symlink(ctx):
         pytest.skip("symlink ruxsati yoq")
     assert archive.zip_create(ctx, ["p"], "o.zip").ok
     assert zipfile.ZipFile(ws / "o.zip").namelist() == ["p/ok.txt"]
+
+
+@pytest.mark.parametrize("bad", [".git/hooks/pre-commit", "x/__pycache__/m.cpython-313.pyc", "lib/evil.dll", "a.PYC"])
+def test_zip_extract_refuses_code_artifacts(ctx, bad):
+    ws = ctx.workspace
+    with zipfile.ZipFile(ws / "c.zip", "w") as z:
+        z.writestr("ok.txt", "1")
+        z.writestr(bad, "x")
+    res = archive.zip_extract(ctx, "c.zip", "dest")
+    assert not res.ok
+    assert not (ws / "dest").exists()

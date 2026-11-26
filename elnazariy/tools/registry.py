@@ -11,7 +11,7 @@ import types
 import typing
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 from elnazariy.config import Settings
@@ -196,10 +196,17 @@ _FALLBACK_DANGER_PREFIX = "⚠ XAVFLI AMAL: "  # elnazariy.safety yuklanmasa ham
 _CODE_ARTIFACT_EXTS = (".pyc", ".pyd", ".so", ".dll", ".exe", ".com")
 
 
+def risky_entry(name: str) -> bool:
+    """Arxiv yozuvi nomi .git / __pycache__ ichida yoki kompilyatsiya qilingan kod fayli (.pyc, .dll…) mi."""
+    p = PurePosixPath(name.replace("\\", "/"))
+    parts = [part.lower() for part in p.parts]
+    return ".git" in parts or "__pycache__" in parts or p.suffix.lower() in _CODE_ARTIFACT_EXTS
+
+
 def _dotgit_write(kwargs: dict, ws: Path) -> tuple[str, str] | None:
     """Yozish asbobining nishoni .git ichida (hook/config) yoki kompilyatsiya qilingan kod fayli
     (__pycache__, .pyc/.pyd/.dll...) bo'lsa — (yo'l, sabab). Bunday yozish keyin kod bajarishi mumkin."""
-    values = [kwargs.get("path"), kwargs.get("out_path")]
+    values = [kwargs.get("path"), kwargs.get("out_path"), kwargs.get("dest")]  # dest: zip_extract
     extra = kwargs.get("paths")  # delete_path: yoʻllar roʻyxati
     values += list(extra) if isinstance(extra, (list, tuple)) else [extra]
     for value in values:
@@ -264,7 +271,7 @@ def _snapshot_targets(name: str, kwargs: dict, ctx: ToolContext) -> None:
     from elnazariy.tools.paths import resolve_path
     from elnazariy.tools.trash import _is_link
 
-    values = [kwargs.get("path"), kwargs.get("out_path")]
+    values = [kwargs.get("path"), kwargs.get("out_path"), kwargs.get("dest")]
     extra = kwargs.get("paths")
     values += list(extra) if isinstance(extra, (list, tuple)) else [extra]
     ws = Path(ctx.workspace).resolve()

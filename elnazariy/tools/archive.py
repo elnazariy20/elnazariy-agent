@@ -6,7 +6,7 @@ import zipfile
 from pathlib import PurePosixPath
 
 from elnazariy.tools.paths import SECRET_NAMES, _inside, rel, resolve_path
-from elnazariy.tools.registry import ToolResult, tool
+from elnazariy.tools.registry import ToolResult, risky_entry, tool
 
 MAX_ENTRIES = 10_000
 MAX_TOTAL = 2 * 1024**3
@@ -67,6 +67,8 @@ def zip_extract(ctx, path: str, dest: str = ".") -> ToolResult:
         for i in infos:
             if _bad_name(i.filename):
                 return ToolResult(False, f"Xavfli yoʻl: {i.filename!r} — butun arxiv rad etildi")
+            if risky_entry(i.filename):
+                return ToolResult(False, f"Xavfli yozuv (.git, __pycache__ yoki kod fayli): {i.filename!r} — butun arxiv rad etildi")
             if not i.is_dir() and i.file_size / max(i.compress_size, 1) > MAX_RATIO:
                 return ToolResult(False, f"Siqish nisbati shubhali (>{MAX_RATIO}): {i.filename!r} — ZIP-bomba, rad etildi")
             try:
