@@ -727,3 +727,41 @@ def test_store_truncate(tmp_path):
     assert [m["content"] for m in s.messages(sess.id)] == ["0", "1"]
     s.append(sess.id, {"role": "user", "content": "x"})
     assert [m["content"] for m in s.messages(sess.id)] == ["0", "1", "x"]
+
+
+def test_retry_resends_raw_text_not_annotated(env, ws_dir):
+    client, store, llm = env
+    raw = "ish stolida papka yarat"
+    llm.script += [say("birinchi"), say("qayta")]
+    sid = _new_sid(client, ws_dir)
+    with client.websocket_connect(f"/ws/{sid}") as a:
+        a.receive_json()
+        a.send_json({"type": "user", "text": raw})
+        collect_until(a)
+        a.send_json({"type": "command", "name": "retry"})
+        msgs = collect_until(a)
+    assert msgs[0] == {"type": "user_echo", "text": raw}
+    last_user = [m for m in llm.requests[-1][0] if m["role"] == "user"][-1]["content"]
+    assert last_user.count("Ish stoli yoʻli") == 1 and "retry" not in last_user
+    assert all("retry" not in m for m in llm.requests[-1][0])
+    assert [m["role"] for m in store.messages(sid)] == ["user", "assistant"]
+
+
+def test_retry_skips_nudge_after_restart(env, ws_dir):
+    from elnazariy.agent.loop import RETRY_UZ
+
+    client, store, llm = env
+    llm.script += [say("yangi javob")]
+    sid = _new_sid(client, ws_dir)
+    store.append(sid, {"role": "user", "content": "asl savol", "retry": {"text": "asl savol", "files": []}})
+    store.append(sid, {"role": "assistant", "content": "english"})
+    store.append(sid, {"role": "user", "content": RETRY_UZ})
+    store.append(sid, {"role": "assistant", "content": "oʻzbekcha"})
+    with client.websocket_connect(f"/ws/{sid}") as a:
+        a.receive_json()
+        a.send_json({"type": "command", "name": "retry"})
+        msgs = collect_until(a)
+    assert msgs[0] == {"type": "user_echo", "text": "asl savol"}
+    assert [m["content"] for m in store.messages(sid) if m["role"] == "user"] == ["asl savol"]
+    sent = [m["content"] for m in llm.requests[-1][0]]
+    assert RETRY_UZ not in sent and "english" not in sent

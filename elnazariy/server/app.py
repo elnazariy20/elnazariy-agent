@@ -13,11 +13,12 @@ import uuid
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from elnazariy import __version__
 from elnazariy.agent.events import ApprovalRequest, Done, Error
+from elnazariy.agent.loop import RETRY_CLAIM, RETRY_UZ
 from elnazariy.config import Settings
 from elnazariy.runtime import build_registry
 from elnazariy.safety.guard import DANGER_PREFIX
@@ -90,13 +91,15 @@ def build_preview(p: Path, sid: str, raw_path: str, sheet: str | None = None) ->
     size = p.stat().st_size
     try:
         if ext in IMAGE_TYPES:
+            if size > MAX_FILE:
+                return none
             return {"kind": "image", "url": f"/api/file/{sid}?path={quote(raw_path, safe='/')}"}
         if ext in (".xlsx", ".csv"):
             return _table_preview(p, sheet) if size <= MAX_DOC or ext == ".csv" else none
         if ext == ".docx":
             from elnazariy.tools.office import _read_docx
 
-            return {"kind": "doc", "markdown": _read_docx(p)} if size <= MAX_DOC else none
+            return {"kind": "doc", "markdown": _read_docx(p)[:MAX_TEXT]} if size <= MAX_DOC else none
         if size > MAX_TEXT:
             return none
         data = p.read_bytes()
@@ -105,6 +108,15 @@ def build_preview(p: Path, sid: str, raw_path: str, sheet: str | None = None) ->
         return {"kind": "text", "text": data.decode("utf-8")}
     except Exception:  # noqa: BLE001 — buzuq/shifrlangan/UTF-8 emas fayl: ko'rib bo'lmaydi
         return none
+
+
+def _is_real_user(m: dict) -> bool:
+    """Foydalanuvchi navbati (loop qo'shgan RETRY_* tuzatish so'rovlari emas)."""
+    return m.get("role") == "user" and m.get("content") not in (RETRY_UZ, RETRY_CLAIM)
+
+
+def _last_real_user(messages: list[dict]) -> int | None:
+    return next((i for i in range(len(messages) - 1, -1, -1) if _is_real_user(messages[i])), None)
 
 
 def _guard_read(request: Request) -> None:
@@ -214,7 +226,7 @@ class Hub:
             return None
         rt = Runtime(session, dataclasses.replace(self.settings))
         rt.agent = self.agent_factory(session, rt.settings, self._approver(rt))
-        rt.agent.load_history(self.store.messages(session_id))
+        rt.agent.load_history([{k: v for k, v in m.items() if k != "retry"} for m in self.store.messages(session_id)])
         self.runtimes[session_id] = rt
         return rt
 
@@ -276,7 +288,9 @@ class Hub:
             result = (False, "Toʻxtatildi (foydalanuvchi soʻrovi bilan)")
             await self.broadcast(rt, Error(result[1]).to_json())
         finally:
-            for m in rt.agent.history[start:]:
+            for i, m in enumerate(rt.agent.history[start:]):
+                if i == 0 and m.get("role") == "user":  # asl matn+fayllar: retry shuni qayta yuboradi (annotate qilinmagan)
+                    m = {**m, "retry": {"text": text, "files": files or []}}
                 self.store.append(rt.session.id, m)
             rt.busy = False
             s = self.store.get(rt.session.id)
@@ -303,18 +317,19 @@ class Hub:
             await self.broadcast(rt, Error("Agent band, kuting yoki toʻxtating").to_json())
             return
         hist = rt.agent.history
-        h_idx = next((i for i in range(len(hist) - 1, -1, -1) if hist[i].get("role") == "user"), None)
-        if h_idx is None:
+        h_idx = _last_real_user(hist)
+        saved = self.store.messages(rt.session.id)
+        s_idx = _last_real_user(saved)
+        if h_idx is None or s_idx is None:
             await self.broadcast(rt, Error("Qayta soʻraydigan xabar yoʻq").to_json())
             return
-        text = str(hist[h_idx].get("content", ""))
-        saved = self.store.messages(rt.session.id)
-        s_idx = next((i for i in range(len(saved) - 1, -1, -1) if saved[i].get("role") == "user"), None)
+        raw = saved[s_idx].get("retry") or {}
+        text = str(raw.get("text") or saved[s_idx].get("content", ""))
+        files = raw.get("files") or None
         del hist[h_idx:]
-        if s_idx is not None:
-            self.store.truncate(rt.session.id, s_idx)  # seq 0 dan uzluksiz — indeks = seq
+        self.store.truncate(rt.session.id, s_idx)  # seq 0 dan uzluksiz — indeks = seq
         rt.busy = True
-        rt.task = asyncio.create_task(self.run_turn(rt, text))
+        rt.task = asyncio.create_task(self.run_turn(rt, text, files))
 
 
 def _validate_workspace(path: str) -> Path:
@@ -498,7 +513,7 @@ def create_app(settings: Settings, store: SessionStore, agent_factory, registry=
             raise HTTPException(403, "Faqat rasm fayllari beriladi")
         if p.stat().st_size > MAX_FILE:
             raise HTTPException(413, f"Fayl juda katta (maks {MAX_FILE // (1024 * 1024)} MB)")
-        return Response(p.read_bytes(), media_type=media, headers={"X-Content-Type-Options": "nosniff"})
+        return FileResponse(p, media_type=media, headers={"X-Content-Type-Options": "nosniff"})
 
     @app.post("/api/focus/{sid}")
     async def focus(sid: str):
@@ -661,6 +676,9 @@ def create_app(settings: Settings, store: SessionStore, agent_factory, registry=
                             rt.always.add(tool)
                         fut.set_result(allow)
                 elif kind == "command":
+                    if msg.get("name") == "retry" and voice is not None and voice.state != "idle":
+                        await ws.send_json(Error("Mikrofon yoqilgan — avval uni oʻchiring").to_json())
+                        continue
                     await hub.command(rt, str(msg.get("name")), msg.get("arg"))
         except (WebSocketDisconnect, json.JSONDecodeError):
             pass
