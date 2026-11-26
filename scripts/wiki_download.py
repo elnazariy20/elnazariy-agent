@@ -18,6 +18,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+import urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -36,7 +37,25 @@ class WikiDownloadError(RuntimeError):
     pass
 
 
+def check_url(url: str) -> str:
+    """Faqat https va kiwix.org (yoki subdomen) — boshqa manzildan yuklanmaydi."""
+    u = urllib.parse.urlparse(url)
+    host = (u.hostname or "").lower()
+    if u.scheme != "https" or not (host == "kiwix.org" or host.endswith(".kiwix.org")):
+        raise WikiDownloadError(f"Ruxsat etilmagan manzil (faqat https://*.kiwix.org): {url}")
+    return url
+
+
+def check_target(folder: Path) -> Path:
+    """Katta yuklamalar faqat D: ga (C: ga yozilmaydi)."""
+    drive = Path(os.path.abspath(folder)).drive.upper()
+    if drive == "C:":
+        raise WikiDownloadError(f"C: diskka yuklanmaydi (faqat D:, masalan D:/Projects/elnazariy-voice-data/wiki): {folder}")
+    return folder
+
+
 def fetch(url: str, timeout: int = 60) -> bytes:
+    check_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": "elnazariy-wiki-download"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310 - https URL
@@ -94,15 +113,20 @@ def sha256_of(path: Path) -> str:
 
 
 def download(url: str, dest: Path, size: int) -> None:
+    """Yuklaydi va sha256 tekshiruvidan OʻTGACHGINA `.part` ni yakuniy nomga oʻtkazadi."""
+    check_url(url)
     part = dest.with_name(dest.name + ".part")
     if dest.exists() and dest.stat().st_size == size:
+        verify(url, dest)
         return
-    cmd = ["curl", "-L", "-C", "-", "--fail", "--retry", "5", "--retry-delay", "5", "-o", str(part), url]
+    cmd = ["curl", "--proto", "=https", "--proto-redir", "=https", "-L", "-C", "-", "--fail", "--retry", "5",
+           "--retry-delay", "5", "-o", str(part), "--", url]
     for _ in range(3):  # uzilishlarda davom ettirish
         if subprocess.run(cmd, check=False).returncode == 0:
             break
     else:
         raise WikiDownloadError(f"Yuklab boʻlmadi: {url} (qayta ishga tushiring — davom etadi)")
+    verify(url, part)  # mos kelmasa .part qoladi, dest yaratilmaydi
     part.replace(dest)
 
 
@@ -138,6 +162,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     folder = Path(args.folder)
     try:
+        check_target(folder)
         folder.mkdir(parents=True, exist_ok=True)
         free = shutil.disk_usage(folder).free
         items = plan(int(args.max_gb * GB), free)
@@ -145,7 +170,6 @@ def main(argv: list[str] | None = None) -> int:
         for url, size in items:
             dest = folder / Path(url).name
             download(url, dest, size)
-            verify(url, dest)
         cfg = write_config(folder)
     except WikiDownloadError as e:
         print(f"XATO: {e}", file=sys.stderr)
