@@ -39,6 +39,7 @@ export function App() {
     showError,
   );
   const speaker = useSpeaker(showError);
+  const [reminders, setReminders] = useState<{ id: string; text: string; late: boolean }[]>([]);
 
   const ask = (title: string, text?: string, value: string | null = "") =>
     new Promise<string | boolean | null>((resolve) => setDialog({ title, text, value, resolve }));
@@ -95,6 +96,7 @@ export function App() {
           setSessions((prev) => prev.filter((s) => s.id !== e.id));
           if (currentRef.current?.id === e.id) { disconnect(); setCurrent(null); currentRef.current = null; dispatch({ type: "reset" }); }
         } else if (e.type === "focus_session") select(e.id);
+        else if (e.type === "reminder") setReminders((p) => [...p, { id: e.id, text: e.text, late: e.late }]);
         else if (e.type === "server_shutdown") { stop = true; desktop()?.quit(); }
       };
       ev.onclose = () => { if (!stop) setTimeout(open, 1000); };
@@ -252,6 +254,16 @@ export function App() {
         onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
         onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles(Array.from(e.dataTransfer.files)); }}
       >
+        {reminders.length > 0 && (
+          <div className="reminders" role="alert">
+            {reminders.map((r) => (
+              <div className="reminder" key={r.id}>
+                <span>⏰ {r.text}{r.late ? " (kechikdi)" : ""}</span>
+                <button className="ghost" onClick={() => setReminders((p) => p.filter((x) => x.id !== r.id))}>Yopish</button>
+              </div>
+            ))}
+          </div>
+        )}
         {dragging && <div className="drop-hint"><Icon name="upload" size={34} /><br />Faylni shu yerga tashlang — rasm boʻlsa Elnazariy uni koʻradi</div>}
         <header id="topbar">
           <button className="ghost path" onClick={changeWorkspace} title={current ? `${current.workspace}\n(bosing — papkani almashtirish)` : ""}>

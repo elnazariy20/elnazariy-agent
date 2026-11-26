@@ -209,3 +209,6 @@ button.speak { color: var(--muted); }
 .mcp-st { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
 .sdot { width: 9px; height: 9px; border-radius: 50%; background: var(--err); }
 .sdot.on { background: var(--ok); }
+.reminders { position: absolute; top: 52px; right: 16px; z-index: 20; display: flex; flex-direction: column; gap: 8px; max-width: 380px; }
+.reminder { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px;
+  background: var(--panel2); border: 1px solid var(--warn); border-radius: var(--radius); box-shadow: 0 6px 20px rgba(0,0,0,.3); }

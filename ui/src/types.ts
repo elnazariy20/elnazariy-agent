@@ -41,7 +41,8 @@ export type GlobalEvent =
   | { type: "session_updated"; session: Session }
   | { type: "session_deleted"; id: string }
   | { type: "focus_session"; id: string }
-  | { type: "server_shutdown" };
+  | { type: "server_shutdown" }
+  | { type: "reminder"; id: string; text: string; due: number; late: boolean };
 
 export interface ToolInfo {
   name: string;

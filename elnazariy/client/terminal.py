@@ -273,6 +273,10 @@ class Renderer:
             for f in e.get("files") or []:
                 self.c.print(Text(f"  📎 {f}", style="cyan"))
             self.spin_start()
+        elif t == "reminder":
+            self._flush(self.buf or None)
+            late = " (kechikdi)" if e.get("late") else ""
+            self.c.print(Panel(f"{e.get('text', '')}{late}", title="⏰ Eslatma", border_style="yellow", expand=False))
         elif t == "settings":
             self.auto, self.model = bool(e.get("auto_approve")), e.get("model") or self.model
             self.c.print(Text(f"(avto-ruxsat: {'yoqilgan' if self.auto else 'oʻchiq'}, "

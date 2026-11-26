@@ -21,6 +21,7 @@ from elnazariy.agent.events import ApprovalRequest, Done, Error
 from elnazariy.config import Settings
 from elnazariy.runtime import build_registry
 from elnazariy.safety.guard import DANGER_PREFIX
+from elnazariy.server.scheduler import LATE_MARK, Scheduler
 from elnazariy.skills import all_skills, expand_skill_command
 from elnazariy.store import SessionStore
 
@@ -240,7 +241,8 @@ def _tool_source(spec) -> str:
 
 
 def create_app(settings: Settings, store: SessionStore, agent_factory, registry=None, mcp=None,
-               warmup=None, on_shutdown=None, voice=None, tts=None) -> FastAPI:
+               warmup=None, on_shutdown=None, voice=None, tts=None, toast=None, reminder_interval=15) -> FastAPI:
+    """toast(title, body) -> bool: Windows bildirishnomasi yuboruvchi (None — yuborilmaydi; testlarda shunday)."""
     build = compute_build()
     from contextlib import asynccontextmanager
 
@@ -249,9 +251,11 @@ def create_app(settings: Settings, store: SessionStore, agent_factory, registry=
         if mcp is not None:
             await mcp.start()  # MCP asboblari ro'yxatga tushgach isitamiz (asboblar sxemasi keshda bo'lsin)
         warm = asyncio.create_task(warmup()) if warmup is not None else None
+        remind_task = asyncio.create_task(scheduler.run())
         try:
             yield
         finally:
+            remind_task.cancel()
             if warm is not None and not warm.done():
                 warm.cancel()
             if mcp is not None:
@@ -260,6 +264,17 @@ def create_app(settings: Settings, store: SessionStore, agent_factory, registry=
     app = FastAPI(title="Elnazariy", version=__version__, lifespan=lifespan)
     hub = Hub(settings, store, agent_factory)
     registry = registry or build_registry(settings)
+
+    async def notify_reminder(event: dict) -> None:
+        """Hamma ilova oynalariga (global) va ochiq suhbatlarga (terminal) + Windows bildirishnomasi."""
+        await hub.broadcast_global(event)
+        for rt in list(hub.runtimes.values()):
+            await hub.broadcast(rt, event)
+        if toast is not None:
+            text = event["text"] + (LATE_MARK if event.get("late") else "")
+            await asyncio.to_thread(toast, "Elnazariy — eslatma", text)
+
+    scheduler = Scheduler(store, notify_reminder, reminder_interval)
     app.state.hub = hub
     app.state.registry = registry
 

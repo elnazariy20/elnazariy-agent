@@ -13,6 +13,7 @@ from elnazariy.llm.ollama import OllamaUnavailable, ensure_ollama
 from elnazariy.mcp_client import McpManager
 from elnazariy.runtime import build_registry, default_agent_factory, make_warmup
 from elnazariy.server.app import create_app
+from elnazariy.server.scheduler import send_toast
 from elnazariy.store import SessionStore
 
 
@@ -27,7 +28,7 @@ def build(port: int | None = None, on_shutdown=None):
     warmup = make_warmup(settings, registry)
     voice, tts = build_voice(settings, warmup)
     app = create_app(settings, store, default_agent_factory(settings, registry), registry=registry, mcp=mcp,
-                     warmup=warmup, on_shutdown=on_shutdown, voice=voice, tts=tts)
+                     warmup=warmup, on_shutdown=on_shutdown, voice=voice, tts=tts, toast=send_toast)
     return settings, app
 
 

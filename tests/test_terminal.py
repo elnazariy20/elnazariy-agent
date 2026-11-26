@@ -228,3 +228,10 @@ def test_danger_menu_has_no_always():
 
 def test_help_mentions_approval_menu():
     assert "1 — ha, 2 — shu suhbatda doim, 3 — yoʻq" in HELP
+
+
+def test_reminder_rendering():
+    r, con = make()
+    r.handle({"type": "reminder", "id": "a", "text": "dori ichish", "late": True})
+    out = text(con)
+    assert "Eslatma" in out and "dori ichish (kechikdi)" in out

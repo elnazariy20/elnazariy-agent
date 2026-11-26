@@ -551,3 +551,22 @@ def test_always_is_per_session(env, ws_dir):
         assert msgs[-1]["type"] == "approval"
         b.send_json({"type": "approve", "id": msgs[-1]["id"], "allow": False})
         collect_until(b)
+
+
+def test_reminder_reaches_events_ws_and_toast(settings, tmp_path, ws_dir):
+    import time
+
+    toasts = []
+    store = SessionStore(tmp_path / "rem.db")
+    app = create_app(settings, store, lambda *a: None, registry=Registry(),
+                     toast=lambda title, body: toasts.append((title, body)) or True, reminder_interval=0.05)
+    with LocalClient(app, base_url="http://127.0.0.1:8765") as client:
+        sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "terminal"}).json()["id"]
+        with client.websocket_connect("/ws/events") as ev:
+            store.add_reminder(sid, time.time() - 1, "dori")
+            while True:
+                msg = ev.receive_json()
+                if msg["type"] == "reminder":
+                    break
+    assert msg["text"] == "dori" and msg["late"] is False
+    assert toasts == [("Elnazariy — eslatma", "dori")]

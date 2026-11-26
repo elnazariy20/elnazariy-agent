@@ -29,7 +29,17 @@ CREATE TABLE IF NOT EXISTS messages (
     data TEXT NOT NULL,
     PRIMARY KEY (session_id, seq)
 );
+CREATE TABLE IF NOT EXISTS reminders (
+    id TEXT PRIMARY KEY,
+    session_id TEXT,
+    due REAL NOT NULL,
+    text TEXT NOT NULL,
+    created REAL NOT NULL,
+    fired REAL,
+    cancelled INTEGER DEFAULT 0
+);
 """
+_REMINDER_COLS = "id, session_id, due, text, created, fired, cancelled"
 
 
 @dataclass
@@ -123,3 +133,40 @@ class SessionStore:
         with self._conn() as c:
             c.execute("DELETE FROM messages WHERE session_id=?", (session_id,))
             c.execute("DELETE FROM sessions WHERE id=?", (session_id,))
+
+    # ---------- eslatmalar ----------
+    @staticmethod
+    def _reminder(r) -> dict:
+        return {"id": r[0], "session_id": r[1], "due": r[2], "text": r[3], "created": r[4], "fired": r[5],
+                "cancelled": bool(r[6])}
+
+    def add_reminder(self, session_id: str, due: float, text: str) -> str:
+        rid = uuid.uuid4().hex[:8]
+        with self._conn() as c:
+            c.execute("INSERT INTO reminders (id, session_id, due, text, created) VALUES (?,?,?,?,?)",
+                      (rid, session_id, due, text, time.time()))
+        return rid
+
+    def due_reminders(self, now: float) -> list[dict]:
+        """Muddati yetgan, hali yuborilmagan va bekor qilinmagan eslatmalar (eskisi birinchi)."""
+        with self._conn() as c:
+            rows = c.execute(f"SELECT {_REMINDER_COLS} FROM reminders "
+                             "WHERE fired IS NULL AND cancelled=0 AND due<=? ORDER BY due", (now,)).fetchall()
+        return [self._reminder(r) for r in rows]
+
+    def mark_fired(self, reminder_id: str, at: float) -> None:
+        with self._conn() as c:
+            c.execute("UPDATE reminders SET fired=? WHERE id=?", (at, reminder_id))
+
+    def list_reminders(self) -> list[dict]:
+        """Kutilayotgan (yuborilmagan, bekor qilinmagan) eslatmalar."""
+        with self._conn() as c:
+            rows = c.execute(f"SELECT {_REMINDER_COLS} FROM reminders "
+                             "WHERE fired IS NULL AND cancelled=0 ORDER BY due").fetchall()
+        return [self._reminder(r) for r in rows]
+
+    def cancel_reminder(self, reminder_id: str) -> bool:
+        with self._conn() as c:
+            cur = c.execute("UPDATE reminders SET cancelled=1 WHERE id=? AND fired IS NULL AND cancelled=0",
+                            (reminder_id,))
+            return cur.rowcount > 0
