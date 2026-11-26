@@ -84,19 +84,42 @@ def test_cancelled_not_fired(store):
     assert got == []
 
 
-def test_notify_failure_does_not_refire(store):
+def test_notify_failure_is_retried_then_dropped_after_max_attempts(store):
+    from elnazariy.server.scheduler import MAX_ATTEMPTS
+
     async def boom(ev):
         raise RuntimeError("x")
 
     store.add_reminder("s1", time.time() - 1, "a")
     s = Scheduler(store, boom)
 
+    async def go(n):
+        for _ in range(n):
+            await s.tick()
+
+    asyncio.run(go(MAX_ATTEMPTS - 1))
+    assert len(store.due_reminders(time.time())) == 1  # hali qayta uriniladi
+    asyncio.run(go(1))
+    assert store.due_reminders(time.time()) == []
+
+
+def test_undelivered_reminder_stays_pending_until_delivered(store):
+    results = [False, False, True]
+    calls = []
+
+    async def notify(ev):
+        calls.append(ev["text"])
+        return results.pop(0)
+
+    store.add_reminder("s1", time.time() - 1, "dori ich")
+    s = Scheduler(store, notify)
+
     async def go():
-        await s.tick()
-        await s.tick()
+        for _ in range(5):
+            await s.tick()
 
     asyncio.run(go())
-    assert store.due_reminders(time.time()) == []
+    assert calls == ["dori ich"] * 3 and store.due_reminders(time.time()) == []
 
 
 def test_run_loop_cancellable(store):

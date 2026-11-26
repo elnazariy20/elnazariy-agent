@@ -23,6 +23,7 @@ TOAST_TIMEOUT = 15
 CREATE_NO_WINDOW = 0x08000000
 LATE_SECONDS = 120  # shundan ortiq kechiksa «(kechikdi)» (kompyuter uxlagan/oʻchiq boʻlgan)
 LATE_MARK = " (kechikdi)"
+MAX_ATTEMPTS = 20  # yetkazilmasa shuncha tikdan keyin baribir «bajarildi» deb belgilanadi (log bilan)
 log = logging.getLogger(__name__)
 
 # Statik skript: matn unga faqat muhit oʻzgaruvchisi orqali keladi (buyruq matniga qoʻshilmaydi).
@@ -79,11 +80,12 @@ def send_toast(title: str, body: str) -> bool:
 
 
 class Scheduler:
-    def __init__(self, store: SessionStore, notify: Callable[[dict], Awaitable[None]], interval: float = 15):
+    def __init__(self, store: SessionStore, notify: Callable[[dict], Awaitable[bool | None]], interval: float = 15):
         self.store = store
         self.notify = notify
         self.interval = interval
         self._first = True
+        self._attempts: dict[str, int] = {}
 
     async def tick(self) -> None:
         now = time.time()
@@ -92,12 +94,19 @@ class Scheduler:
             late = first or now - r["due"] > max(LATE_SECONDS, 2 * self.interval)
             event = {"type": "reminder", "id": r["id"], "session_id": r["session_id"], "text": r["text"],
                      "due": r["due"], "late": late}
+            delivered = False
             try:
-                await self.notify(event)
+                delivered = (await self.notify(event)) is not False  # None — eski notify (qiymat qaytarmaydi)
             except Exception:
                 log.exception("eslatma xabari yuborilmadi: %s", r["id"])
-            finally:
-                await asyncio.to_thread(self.store.mark_fired, r["id"], time.time())
+            if not delivered:
+                n = self._attempts.get(r["id"], 0) + 1
+                self._attempts[r["id"]] = n
+                if n < MAX_ATTEMPTS:
+                    continue  # hech kim olmadi (ilova yopiq) — keyingi tiklarda qayta uriniladi
+                log.warning("eslatma %d urinishdan keyin ham yetkazilmadi, tashlandi: %s", n, r["id"])
+            self._attempts.pop(r["id"], None)
+            await asyncio.to_thread(self.store.mark_fired, r["id"], time.time())
 
     async def run(self) -> None:
         while True:

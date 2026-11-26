@@ -571,6 +571,19 @@ def test_reminder_reaches_events_ws_and_toast(settings, tmp_path, ws_dir):
     assert toasts == [("Elnazariy — eslatma", "dori")]
 
 
+def test_reminder_without_clients_or_toast_is_not_marked_fired(settings, tmp_path, ws_dir):
+    import time
+
+    store = SessionStore(tmp_path / "rem2.db")
+    app = create_app(settings, store, lambda *a: None, registry=Registry(), toast=lambda t, b: False,
+                     reminder_interval=0.05)
+    with LocalClient(app, base_url="http://127.0.0.1:8765") as client:
+        sid = client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "terminal"}).json()["id"]
+        store.add_reminder(sid, time.time() - 1, "yetkazilmadi")
+        time.sleep(0.4)  # bir necha tik — hech kim olmadi
+        assert len(store.due_reminders(time.time())) == 1
+
+
 # ---------- oldindan ko'rish, rasm berish, retry ----------
 
 def _new_sid(client, ws_dir):

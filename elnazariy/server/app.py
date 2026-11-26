@@ -210,18 +210,22 @@ class Hub:
         self.global_clients: set[WebSocket] = set()
 
     # ---------- yuborish ----------
-    async def _send_all(self, clients: set[WebSocket], msg: dict) -> None:
+    async def _send_all(self, clients: set[WebSocket], msg: dict) -> int:
+        """Yuborilgan mijozlar soni."""
+        sent = 0
         for ws in list(clients):
             try:
                 await ws.send_json(msg)
+                sent += 1
             except Exception:  # noqa: BLE001 — uzilgan mijoz
                 clients.discard(ws)
+        return sent
 
-    async def broadcast(self, rt: Runtime, msg: dict) -> None:
-        await self._send_all(rt.clients, msg)
+    async def broadcast(self, rt: Runtime, msg: dict) -> int:
+        return await self._send_all(rt.clients, msg)
 
-    async def broadcast_global(self, msg: dict) -> None:
-        await self._send_all(self.global_clients, msg)
+    async def broadcast_global(self, msg: dict) -> int:
+        return await self._send_all(self.global_clients, msg)
 
     # ---------- sessiya ----------
     def runtime(self, session_id: str) -> Runtime | None:
@@ -378,14 +382,17 @@ def create_app(settings: Settings, store: SessionStore, agent_factory, registry=
     hub = Hub(settings, store, agent_factory)
     registry = registry or build_registry(settings)
 
-    async def notify_reminder(event: dict) -> None:
-        """Hamma ilova oynalariga (global) va ochiq suhbatlarga (terminal) + Windows bildirishnomasi."""
-        await hub.broadcast_global(event)
+    async def notify_reminder(event: dict) -> bool:
+        """Hamma ilova oynalariga (global) va ochiq suhbatlarga (terminal) + Windows bildirishnomasi.
+        Yetkazilgan boʻlsa True: kamida bitta mijoz oldi yoki bildirishnoma koʻrsatildi."""
+        sent = await hub.broadcast_global(event)
         for rt in list(hub.runtimes.values()):
-            await hub.broadcast(rt, event)
+            sent += await hub.broadcast(rt, event)
+        shown = False
         if toast is not None:
             text = event["text"] + (LATE_MARK if event.get("late") else "")
-            await asyncio.to_thread(toast, "Elnazariy — eslatma", text)
+            shown = bool(await asyncio.to_thread(toast, "Elnazariy — eslatma", text))
+        return sent > 0 or shown
 
     scheduler = Scheduler(store, notify_reminder, reminder_interval)
     app.state.hub = hub
