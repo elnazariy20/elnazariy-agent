@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import zipfile
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from elnazariy.tools.paths import SECRET_NAMES, _inside, rel, resolve_path
 from elnazariy.tools.registry import ToolResult, risky_entry, tool
+from elnazariy.tools.trash import _is_link
 
 MAX_ENTRIES = 10_000
 MAX_TOTAL = 2 * 1024**3
@@ -41,6 +42,25 @@ def zip_create(ctx, paths: list[str], out_path: str) -> ToolResult:
     return ToolResult(True, f"ZIP yaratildi: {rel(out, ctx.workspace)} ({n} fayl){extra}")
 
 
+def _risky_resolved(t: Path, ws_root: Path) -> bool:
+    """Aniqlangan nishon yoʻlida .git / __pycache__ qismi yoki kod fayli kengaytmasi bormi."""
+    try:
+        rest = t.relative_to(ws_root)
+    except ValueError:
+        rest = t  # ish stoli ichida: butun yoʻl tekshiriladi
+    return risky_entry(rest.as_posix())
+
+
+def _through_link(base: Path, name: str) -> bool:
+    """Mavjud oraliq komponent symlink/junction boʻlsa (yozuv boshqa joyga oʻtib ketadi)."""
+    cur = base
+    for part in PurePosixPath(name.replace("\\", "/")).parts:
+        cur = cur / part
+        if _is_link(cur):
+            return True
+    return False
+
+
 def _bad_name(name: str) -> bool:
     if name.startswith(("/", "\\")) or (len(name) > 1 and name[1] == ":"):
         return True
@@ -64,6 +84,7 @@ def zip_extract(ctx, path: str, dest: str = ".") -> ToolResult:
         if sum(i.file_size for i in infos) > MAX_TOTAL:
             return ToolResult(False, "Ochilgan hajm 2 GB dan oshadi — rad etildi")
         targets = []
+        ws_root = Path(ctx.workspace).resolve()
         for i in infos:
             if _bad_name(i.filename):
                 return ToolResult(False, f"Xavfli yoʻl: {i.filename!r} — butun arxiv rad etildi")
@@ -77,6 +98,9 @@ def zip_extract(ctx, path: str, dest: str = ".") -> ToolResult:
                 return ToolResult(False, f"Yozuv ruxsat etilgan joydan tashqarida: {i.filename!r} — arxiv rad etildi")
             if not _inside(t, base):
                 return ToolResult(False, f"Yozuv papkadan tashqarida: {i.filename!r} — arxiv rad etildi")
+            if _risky_resolved(t, ws_root) or _through_link(base, i.filename):
+                return ToolResult(False, f"Xavfli yoʻl (.git, __pycache__, kod fayli yoki havola orqali): "
+                                         f"{i.filename!r} — butun arxiv rad etildi")
             targets.append((i, t))
         clash = [i.filename for i, t in targets if not i.is_dir() and t.exists()]
         if clash:

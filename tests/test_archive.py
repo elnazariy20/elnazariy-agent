@@ -144,3 +144,36 @@ def test_zip_extract_refuses_code_artifacts(ctx, bad):
     res = archive.zip_extract(ctx, "c.zip", "dest")
     assert not res.ok
     assert not (ws / "dest").exists()
+
+
+@pytest.mark.parametrize("bad", [".git./hooks/x", ".git /hooks/x", "GIT~1/hooks/x", "a/__pycache__ /x.pyc",
+                                 "x.pyc.", "a.txt:stream", "A/.GIT/config"])
+def test_zip_extract_refuses_windows_name_tricks(ctx, bad):
+    ws = ctx.workspace
+    with zipfile.ZipFile(ws / "w.zip", "w") as z:
+        z.writestr("ok.txt", "1")
+        z.writestr(bad, "x")
+    assert not archive.zip_extract(ctx, "w.zip", "dest").ok
+    assert not (ws / "dest").exists()
+
+
+def test_zip_extract_refuses_junction_parent(ctx):
+    import os
+    import subprocess
+
+    ws = ctx.workspace
+    real = ws / "real"
+    real.mkdir()
+    (ws / "dest").mkdir()
+    link = ws / "dest" / "lnk"
+    if os.name == "nt":
+        r = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(real)], capture_output=True, check=False)
+        if r.returncode != 0:
+            pytest.skip("junction yaratib boʻlmadi")
+    else:
+        os.symlink(real, link)
+    with zipfile.ZipFile(ws / "j.zip", "w") as z:
+        z.writestr("lnk/a.txt", "x")
+    res = archive.zip_extract(ctx, "j.zip", "dest")
+    assert not res.ok
+    assert not (real / "a.txt").exists()

@@ -6,6 +6,7 @@ import asyncio
 import importlib.util
 import inspect
 import os
+import re
 import sys
 import types
 import typing
@@ -201,9 +202,14 @@ _CODE_ARTIFACT_EXTS = (".pyc", ".pyd", ".so", ".dll", ".exe", ".com")
 
 def risky_entry(name: str) -> bool:
     """Arxiv yozuvi nomi .git / __pycache__ ichida yoki kompilyatsiya qilingan kod fayli (.pyc, .dll…) mi."""
-    p = PurePosixPath(name.replace("\\", "/"))
-    parts = [part.lower() for part in p.parts]
-    return ".git" in parts or "__pycache__" in parts or p.suffix.lower() in _CODE_ARTIFACT_EXTS
+    parts = [part for part in PurePosixPath(name.replace("\\", "/")).parts if part not in ("", ".")]
+    for part in parts:
+        norm = part.rstrip(". ").lower()  # Windows oxiridagi nuqta/boʻsh joyni tashlab yuboradi
+        if norm != part.lower() or ":" in part or re.search(r"~\d", part):
+            return True  # «.git.», «__pycache__ », ADS «x:stream», 8.3 qisqa nom («GIT~1»)
+        if norm in (".git", "__pycache__"):
+            return True
+    return bool(parts) and PurePosixPath(parts[-1]).suffix.lower() in _CODE_ARTIFACT_EXTS
 
 
 def _dotgit_write(kwargs: dict, ws: Path) -> tuple[str, str] | None:
