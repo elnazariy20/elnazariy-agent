@@ -72,13 +72,21 @@ def _drive_type(path: Path) -> int:
     return int(ctypes.windll.kernel32.GetDriveTypeW(str(root)))
 
 
+IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+IO_REPARSE_TAG_SYMLINK = 0xA000000C
+
+
 def _is_link(p: Path) -> bool:
-    """Simvolik havola yoki junction (reparse point) — oʻzi, manzili emas."""
+    """Faqat simvolik havola yoki junction. Boshqa reparse point (OneDrive, dedup...) — oddiy fayl: Savatga."""
     try:
         st = os.lstat(p)
     except OSError:
         return False
-    return os.path.islink(p) or bool(getattr(st, "st_file_attributes", 0) & 0x400)
+    if os.path.islink(p):
+        return True
+    attrs = getattr(st, "st_file_attributes", 0)
+    return bool(attrs & 0x400) and getattr(st, "st_reparse_tag", 0) in (
+        IO_REPARSE_TAG_SYMLINK, IO_REPARSE_TAG_MOUNT_POINT)
 
 
 def _remove_link(p: Path) -> None:

@@ -123,6 +123,27 @@ def test_junction_removes_link_only(settings, ws, monkeypatch):
     assert not link.exists() and (target / "f.txt").exists()
 
 
+def test_cloud_reparse_point_goes_to_recycle_bin(settings, ws, monkeypatch):
+    import os
+    from types import SimpleNamespace
+
+    f = ws / "bulut.txt"
+    f.write_text("x", encoding="utf-8")
+    real = os.lstat
+
+    def fake(p, *a, **k):
+        if os.path.basename(str(p)) == "bulut.txt":
+            return SimpleNamespace(st_file_attributes=0x400, st_reparse_tag=0x9000001A, st_mode=0o100666)
+        return real(p, *a, **k)
+
+    sent = []
+    monkeypatch.setattr(os, "lstat", fake)
+    monkeypatch.setattr(os, "unlink", lambda p: pytest.fail("unlink chaqirilmasligi kerak"))
+    monkeypatch.setattr(trash, "send_to_recycle_bin", lambda paths: sent.extend(paths))
+    trash.delete_path(_ctx(settings, ws), ["bulut.txt"])
+    assert [p.name for p in sent] == ["bulut.txt"]
+
+
 def test_registered(settings):
     from elnazariy.runtime import build_registry
 
