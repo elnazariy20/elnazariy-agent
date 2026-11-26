@@ -12,8 +12,8 @@ import json
 import uuid
 from pathlib import Path
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from elnazariy import __version__
@@ -42,6 +42,76 @@ def compute_build() -> str:
 APPROVAL_TIMEOUT = 300
 MAX_UPLOAD = 25 * 1024 * 1024
 UPLOAD_DIR = "biriktirmalar"
+MAX_FILE = 20 * 1024 * 1024  # /api/file: rasm hajmi chegarasi
+MAX_TEXT = 1024 * 1024  # matn oldindan ko'rish chegarasi
+MAX_DOC = 20 * 1024 * 1024  # xlsx/docx oldindan ko'rish uchun fayl hajmi chegarasi
+PREVIEW_ROWS, PREVIEW_COLS = 200, 30
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+               ".gif": "image/gif"}  # SVG ataylab yo'q (skript ishga tushirishi mumkin)
+
+
+def _cell(v):
+    if v is None:
+        return ""
+    if isinstance(v, (bool, int, float, str)):
+        return v
+    return str(v)
+
+
+def _table_preview(p: Path, sheet: str | None) -> dict:
+    if p.suffix.lower() == ".xlsx":
+        import openpyxl
+
+        wb = openpyxl.load_workbook(p, read_only=True, data_only=True)
+        try:
+            names = list(wb.sheetnames)
+            ws = wb[sheet if sheet in names else names[0]]
+            rows = [[_cell(c) for c in r[:PREVIEW_COLS]] for r in ws.iter_rows(max_row=PREVIEW_ROWS, values_only=True)]
+            for r in rows:  # read_only rejimi qatorni varaq kengligigacha bo'sh kataklar bilan to'ldiradi
+                while r and r[-1] == "":
+                    r.pop()
+            while rows and not rows[-1]:
+                rows.pop()
+        finally:
+            wb.close()
+        return {"kind": "table", "sheets": names, "rows": rows}
+    import csv
+
+    with p.open("r", encoding="utf-8-sig", newline="") as f:
+        rows = [row[:PREVIEW_COLS] for _, row in zip(range(PREVIEW_ROWS), csv.reader(f))]
+    return {"kind": "table", "sheets": [p.stem], "rows": rows}
+
+
+def build_preview(p: Path, sid: str, raw_path: str, sheet: str | None = None) -> dict:
+    """Fayl turiga qarab oldindan ko'rish. O'qib bo'lmasa yoki noma'lum tur — {"kind": "none"}."""
+    from urllib.parse import quote
+
+    ext, none = p.suffix.lower(), {"kind": "none"}
+    size = p.stat().st_size
+    try:
+        if ext in IMAGE_TYPES:
+            return {"kind": "image", "url": f"/api/file/{sid}?path={quote(raw_path, safe='/')}"}
+        if ext in (".xlsx", ".csv"):
+            return _table_preview(p, sheet) if size <= MAX_DOC or ext == ".csv" else none
+        if ext == ".docx":
+            from elnazariy.tools.office import _read_docx
+
+            return {"kind": "doc", "markdown": _read_docx(p)} if size <= MAX_DOC else none
+        if size > MAX_TEXT:
+            return none
+        data = p.read_bytes()
+        if b"\x00" in data:
+            return none
+        return {"kind": "text", "text": data.decode("utf-8")}
+    except Exception:  # noqa: BLE001 — buzuq/shifrlangan/UTF-8 emas fayl: ko'rib bo'lmaydi
+        return none
+
+
+def _guard_read(request: Request) -> None:
+    """Fayl o'qiydigan GET lar: brauzer begona saytdan (<img>, fetch) so'rov yuborsa rad etiladi.
+    Origin/Host tekshiruvi GuardMiddleware da; Origin yubormaydigan <img> uchun Sec-Fetch-Site."""
+    if request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
+        raise HTTPException(403, "Ruxsat yoʻq (begona manba)")
 
 
 def split_attachments(files: list[str] | None, workspace: Path) -> tuple[list[str], list[str], list[str]]:
@@ -224,6 +294,27 @@ class Hub:
         elif name == "stop":
             if rt.task and not rt.task.done():
                 rt.task.cancel()
+        elif name == "retry":
+            await self.retry(rt)
+
+    async def retry(self, rt: Runtime) -> None:
+        """Oxirgi user xabarini (va undan keyingilarni) tarixdan olib tashlab, o'sha matn bilan qayta ishlaydi."""
+        if rt.busy:
+            await self.broadcast(rt, Error("Agent band, kuting yoki toʻxtating").to_json())
+            return
+        hist = rt.agent.history
+        h_idx = next((i for i in range(len(hist) - 1, -1, -1) if hist[i].get("role") == "user"), None)
+        if h_idx is None:
+            await self.broadcast(rt, Error("Qayta soʻraydigan xabar yoʻq").to_json())
+            return
+        text = str(hist[h_idx].get("content", ""))
+        saved = self.store.messages(rt.session.id)
+        s_idx = next((i for i in range(len(saved) - 1, -1, -1) if saved[i].get("role") == "user"), None)
+        del hist[h_idx:]
+        if s_idx is not None:
+            self.store.truncate(rt.session.id, s_idx)  # seq 0 dan uzluksiz — indeks = seq
+        rt.busy = True
+        rt.task = asyncio.create_task(self.run_turn(rt, text))
 
 
 def _validate_workspace(path: str) -> Path:
@@ -378,6 +469,36 @@ def create_app(settings: Settings, store: SessionStore, agent_factory, registry=
             dest, n = folder / f"{stem} ({n}){suffix}", n + 1
         dest.write_bytes(data)
         return {"path": f"{UPLOAD_DIR}/{dest.name}"}
+
+    def _safe_file(sid: str, path: str) -> Path:
+        s = store.get(sid)
+        if s is None:
+            raise HTTPException(404, "Suhbat topilmadi")
+        from elnazariy.tools.paths import resolve_path
+
+        try:
+            p = resolve_path(path, Path(s.workspace), write=False)
+        except (PermissionError, OSError, ValueError) as e:
+            raise HTTPException(403, str(e) if isinstance(e, PermissionError) else "Yoʻl notoʻgʻri") from None
+        if not p.is_file():
+            raise HTTPException(404, "Fayl topilmadi")
+        return p
+
+    @app.get("/api/preview/{sid}")
+    def preview(sid: str, path: str, request: Request, sheet: str | None = None):
+        _guard_read(request)
+        return build_preview(_safe_file(sid, path), sid, path, sheet)
+
+    @app.get("/api/file/{sid}")
+    def serve_file(sid: str, path: str, request: Request):
+        _guard_read(request)
+        p = _safe_file(sid, path)
+        media = IMAGE_TYPES.get(p.suffix.lower())
+        if media is None:
+            raise HTTPException(403, "Faqat rasm fayllari beriladi")
+        if p.stat().st_size > MAX_FILE:
+            raise HTTPException(413, f"Fayl juda katta (maks {MAX_FILE // (1024 * 1024)} MB)")
+        return Response(p.read_bytes(), media_type=media, headers={"X-Content-Type-Options": "nosniff"})
 
     @app.post("/api/focus/{sid}")
     async def focus(sid: str):

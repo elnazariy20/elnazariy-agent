@@ -570,3 +570,160 @@ def test_reminder_reaches_events_ws_and_toast(settings, tmp_path, ws_dir):
                     break
     assert msg["text"] == "dori" and msg["late"] is False
     assert toasts == [("Elnazariy — eslatma", "dori")]
+
+
+# ---------- oldindan ko'rish, rasm berish, retry ----------
+
+def _new_sid(client, ws_dir):
+    return client.post("/api/sessions", json={"workspace": str(ws_dir), "source": "app"}).json()["id"]
+
+
+def test_preview_table(env, ws_dir):
+    import openpyxl
+
+    client, _, _ = env
+    sid = _new_sid(client, ws_dir)
+    wb = openpyxl.Workbook()
+    wb.active.title = "Birinchi"
+    wb.active.append(["ism", "yosh"])
+    wb.active.append(["Ali", 20])
+    wb.create_sheet("Ikkinchi")
+    wb.save(ws_dir / "t.xlsx")
+    r = client.get(f"/api/preview/{sid}", params={"path": "t.xlsx"})
+    assert r.status_code == 200
+    j = r.json()
+    assert j["kind"] == "table" and j["sheets"] == ["Birinchi", "Ikkinchi"]
+    assert j["rows"] == [["ism", "yosh"], ["Ali", 20]]
+    # katta jadval cheklanadi: <= 200 qator x 30 ustun
+    big = ws_dir / "big.csv"
+    big.write_text("\n".join(",".join(str(c) for c in range(40)) for _ in range(500)), encoding="utf-8")
+    j = client.get(f"/api/preview/{sid}", params={"path": "big.csv"}).json()
+    assert j["kind"] == "table" and len(j["rows"]) == 200 and len(j["rows"][0]) == 30
+
+
+def test_preview_doc(env, ws_dir):
+    from docx import Document
+
+    client, _, _ = env
+    sid = _new_sid(client, ws_dir)
+    d = Document()
+    d.add_heading("Sarlavha", 1)
+    d.add_paragraph("Matn qatori")
+    d.save(ws_dir / "h.docx")
+    j = client.get(f"/api/preview/{sid}", params={"path": "h.docx"}).json()
+    assert j["kind"] == "doc" and "# Sarlavha" in j["markdown"] and "Matn qatori" in j["markdown"]
+
+
+def test_preview_text_and_none(env, ws_dir):
+    client, _, _ = env
+    sid = _new_sid(client, ws_dir)
+    j = client.get(f"/api/preview/{sid}", params={"path": "a.py"}).json()
+    assert j["kind"] == "text" and j["text"].strip() == "print('salom')"
+    (ws_dir / "b.bin").write_bytes(b"\xff\xfe\x00\x01")
+    assert client.get(f"/api/preview/{sid}", params={"path": "b.bin"}).json() == {"kind": "none"}
+    (ws_dir / "k.txt").write_bytes(b"x" * (1024 * 1024 + 1))
+    assert client.get(f"/api/preview/{sid}", params={"path": "k.txt"}).json() == {"kind": "none"}
+    assert client.get(f"/api/preview/{sid}", params={"path": "yoq.txt"}).status_code == 404
+
+
+def test_preview_image_url_and_file(env, ws_dir):
+    client, _, _ = env
+    sid = _new_sid(client, ws_dir)
+    (ws_dir / "r.png").write_bytes(b"\x89PNG\r\n\x1a\nDATA")
+    j = client.get(f"/api/preview/{sid}", params={"path": "r.png"}).json()
+    assert j["kind"] == "image" and j["url"] == f"/api/file/{sid}?path=r.png"
+    r = client.get(j["url"])
+    assert r.status_code == 200 and r.content.startswith(b"\x89PNG")
+    assert r.headers["content-type"] == "image/png"
+    assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_preview_outside_workspace_403(env, ws_dir, tmp_path):
+    client, _, _ = env
+    sid = _new_sid(client, ws_dir)
+    out = tmp_path / "tashqi.txt"
+    out.write_text("sir", encoding="utf-8")
+    assert client.get(f"/api/preview/{sid}", params={"path": str(out)}).status_code == 403
+    assert client.get(f"/api/preview/{sid}", params={"path": "../tashqi.txt"}).status_code == 403
+    assert client.get("/api/preview/yoq", params={"path": "a.py"}).status_code == 404
+    # begona sayt (Origin) yoki brauzerning begona-sayt so'rovi o'qiy olmaydi
+    assert client.get(f"/api/preview/{sid}", params={"path": "a.py"},
+                      headers={"origin": "http://yomon-sayt.uz"}).status_code == 403
+    assert client.get(f"/api/preview/{sid}", params={"path": "a.py"},
+                      headers={"sec-fetch-site": "cross-site"}).status_code == 403
+
+
+def test_file_endpoint_rejects_non_image(env, ws_dir):
+    client, _, _ = env
+    sid = _new_sid(client, ws_dir)
+    (ws_dir / "x.svg").write_text("<svg onload=alert(1)/>", encoding="utf-8")
+    for name in ("a.py", "x.svg"):
+        assert client.get(f"/api/file/{sid}", params={"path": name}).status_code == 403
+    assert client.get(f"/api/file/{sid}", params={"path": "yoq.png"}).status_code == 404
+    assert client.get("/api/file/yoq", params={"path": "a.py"}).status_code == 404
+    assert client.get(f"/api/file/{sid}", params={"path": "../x.png"},
+                      headers={"sec-fetch-site": "cross-site"}).status_code == 403
+
+
+def test_file_endpoint_size_limit(env, ws_dir, monkeypatch):
+    from elnazariy.server import app as appmod
+
+    client, _, _ = env
+    sid = _new_sid(client, ws_dir)
+    monkeypatch.setattr(appmod, "MAX_FILE", 10)
+    (ws_dir / "k.png").write_bytes(b"x" * 11)
+    assert client.get(f"/api/file/{sid}", params={"path": "k.png"}).status_code == 413
+
+
+def test_retry_reruns_last_user_message(env, ws_dir):
+    client, store, llm = env
+    llm.script += [say("birinchi javob"), say("ikkinchi javob"), say("qayta javob")]
+    sid = _new_sid(client, ws_dir)
+    with client.websocket_connect(f"/ws/{sid}") as a:
+        a.receive_json()
+        a.send_json({"type": "user", "text": "bir"})
+        collect_until(a)
+        a.send_json({"type": "user", "text": "ikki"})
+        collect_until(a)
+        a.send_json({"type": "command", "name": "retry"})
+        msgs = collect_until(a)
+        assert msgs[0] == {"type": "user_echo", "text": "ikki"}
+        assert msgs[-1]["type"] == "done" and msgs[-1]["text"] == "qayta javob"
+    saved = [(m["role"], m["content"]) for m in store.messages(sid)]
+    assert saved == [("user", "bir"), ("assistant", "birinchi javob"), ("user", "ikki"),
+                     ("assistant", "qayta javob")]
+    # modelga "ikkinchi javob" yetmagan: tarix xotiradan ham kesilgan
+    sent = [m["content"] for m in llm.requests[-1][0]]
+    assert "ikkinchi javob" not in sent and sent.count("ikki") == 1
+
+
+def test_retry_ignored_when_busy_or_empty(env, ws_dir):
+    client, store, llm = env
+    llm.script += [call_tool("write_file", {"path": "d.txt", "content": "z"}), say("ok")]
+    sid = _new_sid(client, ws_dir)
+    with client.websocket_connect(f"/ws/{sid}") as a:
+        a.receive_json()
+        a.send_json({"type": "command", "name": "retry"})  # xabar yo'q
+        err = a.receive_json()
+        assert err["type"] == "error"
+        a.send_json({"type": "user", "text": "yoz"})
+        ap = collect_until(a, end_types=("approval",))[-1]
+        a.send_json({"type": "command", "name": "retry"})  # band
+        err = a.receive_json()
+        assert err["type"] == "error" and "band" in err["message"]
+        a.send_json({"type": "approve", "id": ap["id"], "allow": False})
+        collect_until(a)
+    assert store.messages(sid)[0]["content"] == "yoz"
+
+
+def test_store_truncate(tmp_path):
+    from pathlib import Path
+
+    s = SessionStore(tmp_path / "t.db")
+    sess = s.create(Path(tmp_path), "app")
+    for i in range(4):
+        s.append(sess.id, {"role": "user", "content": str(i)})
+    s.truncate(sess.id, 2)
+    assert [m["content"] for m in s.messages(sess.id)] == ["0", "1"]
+    s.append(sess.id, {"role": "user", "content": "x"})
+    assert [m["content"] for m in s.messages(sess.id)] == ["0", "1", "x"]

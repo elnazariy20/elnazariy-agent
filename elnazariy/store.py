@@ -121,6 +121,11 @@ class SessionStore:
             rows = c.execute("SELECT data FROM messages WHERE session_id=? ORDER BY seq", (session_id,)).fetchall()
         return [json.loads(r[0]) for r in rows]
 
+    def truncate(self, session_id: str, seq: int) -> None:
+        """seq va undan keyingi xabarlarni o'chiradi (retry: oxirgi savoldan boshlab)."""
+        with self._conn() as c:
+            c.execute("DELETE FROM messages WHERE session_id=? AND seq>=?", (session_id, seq))
+
     def rename(self, session_id: str, title: str) -> None:
         with self._conn() as c:
             c.execute("UPDATE sessions SET title=? WHERE id=?", (title.strip() or DEFAULT_TITLE, session_id))
