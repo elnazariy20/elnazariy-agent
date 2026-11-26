@@ -11,8 +11,10 @@ from elnazariy.config import Settings
 from elnazariy.llm.ollama import OllamaClient
 from elnazariy.skills import all_skills
 from elnazariy.tools import (
+    archive,
     code_check,
     data,
+    docs_extra,
     files,
     gittools,
     mathtool,
@@ -22,6 +24,7 @@ from elnazariy.tools import (
     planning,
     pyexec,
     rag,
+    screen,
     shell,
     skills_tool,
     sysinfo,
@@ -34,7 +37,7 @@ from elnazariy.tools import (
 from elnazariy.tools.registry import Registry, ToolContext, collect_tools, load_plugins
 
 BUILTIN_MODULES = (files, shell, mathtool, code_check, pyexec, data, office, uzbek, planning, memory, skills_tool, rag,
-                   vision, pdf, gittools, trash, undo, sysinfo, wiki)
+                   vision, pdf, gittools, trash, undo, sysinfo, wiki, screen, docs_extra, archive)
 
 
 def build_registry(settings: Settings, plugins: bool = True) -> Registry:

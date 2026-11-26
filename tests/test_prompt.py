@@ -116,7 +116,7 @@ def test_runtime_trimmer_accounts_for_tool_schemas(settings):
     from elnazariy.runtime import build_registry, fixed_prompt_tokens
 
     n = fixed_prompt_tokens(build_registry(settings, plugins=False))
-    assert 4000 < n < 9000  # 35 asbob sxemasi + statik prompt
+    assert 4000 < n < 9500  # 6 yangi asbob (ekran/OCR/pptx/pdf/zip) qoʻshildi; 35 asbob sxemasi + statik prompt
 
 
 def test_trim_does_not_mutate_input():

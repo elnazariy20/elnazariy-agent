@@ -45,6 +45,7 @@ TOOL_GUIDE = """\
 - Excel: excel_read; excel_write qoʻlda tuzilgan kichik jadval uchun (masalan taxminiy/namuna maʼlumot); Word: word_read, word_write, word_edit
 - PDF: pdf_read (matn); skaner qilingan PDF: pdf_page_image → view_image
 - Rasm (skrinshot, chizma, jadval rasmi): view_image; foydalanuvchi biriktirgan rasm xabarning oʻzida koʻrinadi
+- Ekran: screen_capture→view_image; rasm matni: ocr_image; pptx_write, pdf_export, zip_*
 - Kirill↔lotin: uz_convert, word_convert, excel_convert
 - Kod sifati: lint (bag), security_scan (zaiflik), deps_audit, run_tests
 - Git: git_status, git_diff (tahrirdan keyin tekshir), git_log, git_commit, git_undo_file (notoʻgʻri tahrirni qaytarish)
