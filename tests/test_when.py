@@ -66,3 +66,20 @@ def test_past_words_with_apostrophe_variants_return_none(apos):
                                   "ertaga soat 9:75", "31.02 soat 9"])
 def test_parse_when_none(text):
     assert parse_when(text, NOW) is None
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("ikki yarim soatdan keyin", d(2026, 11, 25, 16, 30)),
+    ("2 yarim soatdan keyin", d(2026, 11, 25, 16, 30)),
+    ("bir yarim soatdan keyin", d(2026, 11, 25, 15, 30)),
+    ("ertaga soat 9 da eslat", d(2026, 11, 26, 9)),
+    ("soat 03:00", d(2026, 11, 26, 3)),
+])
+def test_parse_when_fixes(text, expected):
+    assert parse_when(text, NOW) == expected
+
+
+@pytest.mark.parametrize("text", ["ertaga tushlikda", "ertaga abetdan keyin", "soat 3 da", "ertaga soat 5 da",
+                                  "dushanba bayramda"])
+def test_parse_when_ambiguous_or_unknown_returns_none(text):
+    assert parse_when(text, NOW) is None

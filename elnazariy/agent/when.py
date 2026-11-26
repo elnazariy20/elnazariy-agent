@@ -21,6 +21,11 @@ _PERIODS = [("tushdan keyin", "pm", 15), ("kechqurun", "pm", 19), ("kechasi", "n
             ("tunda", "night", 23), ("ertalab", "am", 8), ("kunduzi", "noon", 13)]
 _PAST = re.compile(r"\botgan\b|\bkecha\b|\bilgari\b")
 _PERIOD_RE = "|".join(re.escape(p[0]) for p in _PERIODS)
+# tushunilgan soʻzlardan tashqari qolishi mumkin boʻlgan oddiy soʻzlar; boshqa har qanday soʻz -> noaniq (None)
+_FILLER = {"da", "dan", "ga", "soat", "kuni", "kun", "hafta", "keyin", "song", "kelasi", "bu", "shu", "eslat",
+           "eslatib", "eslatma", "menga", "iltimos", "kerak", "boʻlsin", "bolsin", "va", "yoki"}
+_KNOWN_PREFIXES = ("bugun", "ertaga", "indin", *WEEKDAYS)
+_PERIOD_WORDS = {w for p in _PERIODS for w in p[0].split()}
 
 
 def _normalize(text: str) -> str:
@@ -48,12 +53,27 @@ def _hour(h: int, period: str | None) -> int:
     return h
 
 
+def _unknown_words(s: str) -> bool:
+    for tok in re.findall(r"[^\W\d_]\w*|[\d:.,-]+", s):
+        if re.fullmatch(r"[\d:.,-]+", tok) or tok in _FILLER or tok in _PERIOD_WORDS:
+            continue
+        if tok.startswith(_KNOWN_PREFIXES) or tok.startswith(tuple(MONTHS)):
+            continue
+        return True
+    return False
+
+
 def parse_when(text: str, now: datetime) -> datetime | None:
     s = _normalize(text)
+    s0 = s
     if not s or _PAST.search(s):
         return None
 
     # ---- nisbiy: «30 daqiqadan keyin», «yarim soatdan keyin»
+    mh = re.search(r"\b(\d+|" + "|".join(_NUM_WORDS) + r") yarim soat(?:dan)? (?:keyin|song)\b", s)
+    if mh:  # «ikki yarim soatdan keyin» = 2.5 soat (yarim soat = 30 daqiqa emas)
+        n = _NUM_WORDS[mh.group(1)] if mh.group(1) in _NUM_WORDS else int(mh.group(1))
+        return (now + timedelta(minutes=n * 60 + 30)).replace(second=0, microsecond=0)
     if re.search(r"\byarim soat(?:dan)? (?:keyin|song)\b", s):
         return (now + timedelta(minutes=30)).replace(second=0, microsecond=0)
     m, s2 = _take(r"\b(\d+(?:[.,]\d+)?|" + "|".join(_NUM_WORDS) + r") ?(daqiqa|minut|soat|kun|hafta)(?:dan)? "
@@ -116,6 +136,10 @@ def parse_when(text: str, now: datetime) -> datetime | None:
         hour = _hour(hour, period[1])
     if hour is not None and (hour > 23 or minute > 59):
         return None
+    if hour is not None and not default_hour and period is None and 1 <= hour <= 6 and not re.search(r"\b0\d:", s0):
+        return None  # «soat 3 da» — kechasimi, kunduzimi? aniqlashtirish kerak
+    if _unknown_words(s):
+        return None  # «ertaga tushlikda» — tushunilmagan soʻz: 09:00 deb taxmin qilinmaydi
 
     # ---- kun soʻzlari / hafta kuni
     for word, delta in (("bugun", 0), ("ertaga", 1), ("indin", 2)):
