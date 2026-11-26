@@ -42,7 +42,7 @@ def pptx_write(ctx, path: str, slides: list[dict]) -> ToolResult:
                 tf.add_paragraph().text = b
         if n == 0 and not bullets:
             sub = sl.placeholders[1]
-            sub.left, sub.width = Inches(0.9), Inches(11.5)
+            sub._element.getparent().remove(sub._element)  # boʻsh taglavha qoldirilmaydi
         if s.get("image"):
             img = resolve_path(str(s["image"]), ctx.workspace, write=False)
             if not img.is_file():
@@ -245,8 +245,12 @@ def pdf_export(ctx, path: str, out_path: str | None = None) -> ToolResult:
     if not flow:
         return ToolResult(False, f"{src.name} boʻsh — PDF yaratilmadi")
     out.parent.mkdir(parents=True, exist_ok=True)
-    SimpleDocTemplate(str(out), pagesize=A4, leftMargin=MARGIN_CM * cm, rightMargin=MARGIN_CM * cm,
-                      topMargin=MARGIN_CM * cm, bottomMargin=MARGIN_CM * cm, title=src.stem).build(flow)
+    try:
+        SimpleDocTemplate(str(out), pagesize=A4, leftMargin=MARGIN_CM * cm, rightMargin=MARGIN_CM * cm,
+                          topMargin=MARGIN_CM * cm, bottomMargin=MARGIN_CM * cm, title=src.stem).build(flow)
+    except Exception as e:  # noqa: BLE001 — reportlab LayoutError va boshqalar
+        out.unlink(missing_ok=True)
+        return ToolResult(False, f"PDF qurib boʻlmadi: {type(e).__name__}: {str(e)[:200]}")
     text = "\n".join((pg.extract_text() or "") for pg in PdfReader(str(out)).pages)
     if first and _norm(first)[:30] not in _norm(text):
         return ToolResult(False, f"Tekshiruv muvaffaqiyatsiz: PDF matnida «{first[:40]}» topilmadi")

@@ -104,7 +104,7 @@ def ocr_image(ctx, path: str, til: str = "uzb+uzb_cyrl+rus+eng") -> ToolResult:
         return ToolResult(False, f"Tesseract tillari ({til}) oʻrnatilmagan. Mavjud: {', '.join(sorted(have))}. {INSTALL_HINT}")
     try:
         pre = _preprocess(p)
-    except OSError as e:
+    except (OSError, Image.DecompressionBombError) as e:
         return ToolResult(False, f"Rasmni ochib boʻlmadi: {e}")
     fd, tmp = tempfile.mkstemp(suffix=".png")
     os.close(fd)

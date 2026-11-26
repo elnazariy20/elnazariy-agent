@@ -62,3 +62,48 @@ def test_zip_dest_outside_rejected(ctx, tmp_path_factory):
         z.writestr("a.txt", "1")
     with pytest.raises(PermissionError):
         archive.zip_extract(ctx, "o.zip", str(tmp_path_factory.mktemp("x")))
+
+
+@pytest.mark.parametrize("name", ["C:foo", "..\\x", "\\\\srv\\x"])
+def test_zip_odd_names_rejected(ctx, name):
+    with zipfile.ZipFile(ctx.workspace / "e.zip", "w") as z:
+        z.writestr(name, "x")
+    assert not archive.zip_extract(ctx, "e.zip", "dest").ok
+    assert not (ctx.workspace / "dest").exists()
+
+
+def test_zip_too_many_entries(ctx, monkeypatch):
+    monkeypatch.setattr(archive, "MAX_ENTRIES", 2)
+    with zipfile.ZipFile(ctx.workspace / "m.zip", "w") as z:
+        for n in "abc":
+            z.writestr(n, "1")
+    assert not archive.zip_extract(ctx, "m.zip", "d").ok
+
+
+def test_zip_total_too_big(ctx, monkeypatch):
+    monkeypatch.setattr(archive, "MAX_TOTAL", 5)
+    with zipfile.ZipFile(ctx.workspace / "m.zip", "w") as z:
+        z.writestr("a", "123456")
+    assert not archive.zip_extract(ctx, "m.zip", "d").ok
+
+
+def test_zip_create_skips_secrets(ctx):
+    ws = ctx.workspace
+    (ws / "p").mkdir()
+    (ws / "p" / ".credentials.json").write_text("sir", encoding="utf-8")
+    (ws / "p" / "id_rsa").write_text("sir", encoding="utf-8")
+    (ws / "p" / "ok.txt").write_text("1", encoding="utf-8")
+    res = archive.zip_create(ctx, ["p"], "o.zip")
+    assert res.ok and ".credentials.json" in res.output
+    assert zipfile.ZipFile(ws / "o.zip").namelist() == ["p/ok.txt"]
+
+
+def test_zip_extract_rollback_on_conflict(ctx):
+    ws = ctx.workspace
+    with zipfile.ZipFile(ws / "c.zip", "w") as z:
+        z.writestr("x.txt", "1")
+        z.writestr("a", "file")
+        z.writestr("a/b", "clash")
+    res = archive.zip_extract(ctx, "c.zip", "d")
+    assert not res.ok and "oʻchirildi" in res.output
+    assert not (ws / "d" / "x.txt").exists() and not (ws / "d" / "a").exists()
