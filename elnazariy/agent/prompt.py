@@ -9,6 +9,9 @@ from elnazariy.config import Settings
 from elnazariy.tools.paths import desktop_dir
 
 FILE_CUT = 4000
+MEMORY_CUT = 2500  # xotira + loyiha yoʻriqnomasi jami ~1500 token (har qadamda yuboriladi)
+FILES_TOTAL_CUT = 4500
+CUT_NOTE = "\n[…qolgani kesildi]"
 
 RULES = [
     "Doim oʻzbek tilida (lotin) javob ber. Foydalanuvchiga doim «siz» deb murojaat qil (hech qachon «sen» emas).",
@@ -40,8 +43,8 @@ TOOL_GUIDE = """\
 - Fayllar: list_dir, glob, grep, read_file; oʻzgartirish: edit_file, write_file; papka: make_dir; oʻchirish: delete_path (Savatga)
 - Katta loyiha/hujjatlarda maʼno boʻyicha qidirish: search_docs (indeks: index_folder)
 - Matematika: math_solve (tenglama, integral, hosila, limit, matritsa…); murakkab hisob/grafik: run_python
-- Jadvallar (CSV/Excel, millionlab qator): data_profile → data_query (SQL) → natijani faylga: data_export
-  (SQL natijasini HECH QACHON qoʻlda excel_write ga koʻchirma — data_export oʻzi aniq yozadi)
+- Jadvallar (CSV/Excel, millionlab qator): data_profile → data_query (SQL) → faylga: data_export
+  (SQL natijasini HECH QACHON qoʻlda excel_write ga koʻchirma)
 - Excel: excel_read; excel_write qoʻlda tuzilgan kichik jadval uchun (masalan taxminiy/namuna maʼlumot); Word: word_read, word_write, word_edit
 - PDF: pdf_read (matn); skaner qilingan PDF: pdf_page_image → view_image
 - Rasm (skrinshot, chizma, jadval rasmi): view_image; foydalanuvchi biriktirgan rasm xabarning oʻzida koʻrinadi
@@ -56,12 +59,12 @@ TOOL_GUIDE = """\
 - Buyruqlar: run_command (PowerShell); katta ishni boʻlish: delegate; reja: todo; eslab qolish: remember"""
 
 
-def _read_cut(path: Path) -> str:
+def _read_cut(path: Path, limit: int = FILE_CUT) -> str:
     try:
         text = path.read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
         return ""
-    return text[:FILE_CUT]
+    return text[:limit] + (CUT_NOTE if len(text) > limit else "")
 
 
 def build_static_prompt(skills: list) -> str:
@@ -98,13 +101,13 @@ def build_context(settings: Settings, workspace: Path) -> str:
     # hafta kuni aniq beriladi — model o'zi hisoblasa adashardi (audit: chorshanbani "shanba" dedi)
     parts = [f"Bugun: {today.isoformat()} ({WEEKDAYS[today.weekday()]}). Ish papkasi: {workspace}\n"
              f"Ish stoli: {desktop_dir()} (foydalanuvchi «ish stolida» desa)"]
-    memory = _read_cut(settings.home / "memory.md")
+    memory = _read_cut(settings.home / "memory.md", MEMORY_CUT)
     if memory:
         parts.append("Xotira (oldingi suhbatlardan):\n" + memory)
     for name in ("ELNAZARIY.md", "CLAUDE.md"):
         f = Path(workspace) / name
         if f.is_file():
-            text = _read_cut(f)
+            text = _read_cut(f, min(FILE_CUT, max(500, FILES_TOTAL_CUT - len(memory))))
             if text:
                 parts.append(f"Loyiha yoʻriqnomasi ({name}):\n{text}")
             break

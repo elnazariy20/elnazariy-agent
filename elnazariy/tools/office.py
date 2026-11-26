@@ -157,12 +157,10 @@ def write_dataframe_xlsx(df, path: Path, sheet: str = "Natija") -> None:
 
 @tool(
     "excel_write",
-    "Excel varagʻiga QOʻLDA tuzilgan kichik jadval yozadi. Fayl yoki SQL natijasini Excel'ga chiqarish uchun BU ASBOBNI "
-    "EMAS, data_export ni ishlat (raqamlarni qoʻlda koʻchirsang xato boʻladi). "
-    "Fayl boʻlmasa yaratadi, boshqa varaqlar saqlanadi, shu varaq qayta yoziladi. "
-    "Mavjud varaqqa QOʻSHISH ('yana N ta qoʻsh'): append=true va faqat YANGI qatorlarni ber — eski qatorlar yoʻqolmaydi. "
-    "Raqam va sanalar (2026-11-24 yoki 24.11.2026) avtomatik turga oʻgiriladi. Sarlavha qatori qalin, "
-    "qotirilgan va filtrli. formulas: {\"D2\": \"=B2*C2\"}. Yozilgandan keyin fayl qayta tekshiriladi.",
+    "Excel varagʻiga QOʻLDA tuzilgan kichik jadval yozadi (fayl/SQL natijasi uchun data_export ni ishlat). "
+    "Fayl boʻlmasa yaratadi; shu varaq qayta yoziladi, boshqalari saqlanadi. "
+    "Qoʻshish ('yana N ta'): append=true va faqat YANGI qatorlar. Raqam/sanalar avtomatik turga oʻgiriladi; "
+    "sarlavha qalin, qotirilgan, filtrli. formulas: {\"D2\": \"=B2*C2\"}. Yozilgach fayl tekshiriladi.",
     risk="write",
     params={
         "path": "fayl.xlsx",
@@ -172,7 +170,7 @@ def write_dataframe_xlsx(df, path: Path, sheet: str = "Natija") -> None:
         "header_style": "birinchi qator sarlavhami",
         "formulas": "katak: formula lugʻati",
         "col_widths": "ustun: kenglik lugʻati",
-        "append": "true: varaq oxiriga yangi qatorlar qoʻshadi (formula katagi qator raqamini oʻzing ber)",
+        "append": "true: oxiriga yangi qatorlar qoʻshadi (formula qator raqamini oʻzing ber)",
     },
 )
 def excel_write(

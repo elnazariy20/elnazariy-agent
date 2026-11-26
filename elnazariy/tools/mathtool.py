@@ -263,20 +263,20 @@ def compute(task: str, expr: str, var: str = "x", point: str | None = None, orde
 
 @tool(
     "math_solve",
-    "Matematikani SymPy bilan ANIQ hisoblaydi. Hisob-kitobni oʻzing qilma — shu asbobni ishlat. "
-    "task: solve (tenglama; sistema uchun ';' bilan ajrat va var='x,y'), inequality, nsolve (sonli, point=boshlangʻich), "
-    "simplify, factor, expand, apart, diff (order), integrate (point='a,b' aniq integral), limit (point='0', '0+', 'oo'), "
-    "series (order), sum (point='1,oo'), dsolve (f(x).diff(x) + f(x) = 0), evaluate (digits), "
-    "matrix_det/matrix_inv/matrix_eigen/matrix_rank/matrix_rref ([[1,2],[3,4]]), factorint, isprime, "
-    "mean/median/mode/stdev/variance (expr='2 4 4 5'; tanlanma n-1), pstdev/pvariance (toʻplam). "
+    "Matematikani SymPy bilan ANIQ hisoblaydi (oʻzing hisoblama). "
+    "task: solve (sistema: ';' bilan, var='x,y'), inequality, nsolve (point=boshlangʻich), simplify, factor, expand, "
+    "apart, diff (order), integrate (point='a,b' aniq), limit (point='0','0+','oo'), series (order), "
+    "sum (point='1,oo'), dsolve (f(x).diff(x)+f(x)=0), evaluate (digits), "
+    "matrix_det/inv/eigen/rank/rref ([[1,2],[3,4]]), factorint, isprime, "
+    "mean/median/mode/stdev/variance (expr='2 4 4 5'; tanlanma n-1), pstdev/pvariance. "
     "Yozuv: x^2, 2x, sqrt(), exp(), log(), pi, E, oo.",
     risk="read",
     params={
         "task": "vazifa turi",
         "expr": "ifoda yoki tenglama",
         "var": "oʻzgaruvchi(lar), masalan x yoki x,y",
-        "point": "FAQAT kerak boʻlsa: limit nuqtasi ('0', 'oo') yoki ANIQ integral/yigʻindi chegaralari raqamda ('0,1'). "
-                 "Aniqmas integral (∫ f dx) uchun BERMA",
+        "point": "FAQAT kerak boʻlsa: limit nuqtasi ('0','oo') yoki aniq integral/yigʻindi chegarasi ('0,1'). "
+                 "Aniqmas integralda BERMA",
         "order": "hosila/qator tartibi",
         "digits": "sonli aniqlik (xonalar)",
     },

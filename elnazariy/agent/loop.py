@@ -96,7 +96,7 @@ class Agent:
         registry: Registry,
         ctx_factory: Callable[[Emit], ToolContext],
         system_prompt: Callable[[], str] | None = None,
-        trim: Callable[[list[dict]], list[dict]] | None = None,
+        trim: Callable[..., list[dict]] | None = None,
         context: Callable[[], str] | None = None,
         inherit_turn_id: bool = False,
         fixed_tokens: int = 0,
@@ -108,7 +108,7 @@ class Agent:
         self.ctx_factory = ctx_factory
         self.system_prompt = system_prompt or (lambda: "")  # o'zgarmaydigan qism (Ollama keshida qoladi)
         self.context = context  # o'zgaruvchan qism: sana, papka, xotira (ikkinchi system xabari)
-        self.trim = trim or (lambda h: h)
+        self.trim = trim or (lambda h, extra=0: h)
         self.history: list[dict] = []
         # delegate yordamchisi: ota navbatning turn_id si saqlanadi (bitta so'rov = bitta navbat, undo uchun)
         self.inherit_turn_id = inherit_turn_id
@@ -183,9 +183,12 @@ class Agent:
         wants_desktop = bool(DESKTOP_WORDS.search(user_text))
         for _ in range(max_steps):
             messages = [{"role": "system", "content": self.system_prompt()}]
+            extra = 0
             if self.context is not None:
-                messages.append({"role": "system", "content": self.context()})
-            trimmed = self.trim(self.history)
+                ctx_msg = {"role": "system", "content": self.context()}
+                messages.append(ctx_msg)
+                extra = estimate_tokens([ctx_msg])  # har qadamda yuboriladi — tarix byudjetidan ayiriladi
+            trimmed = self.trim(self.history, extra)
             messages += trimmed
             # statik prompt fixed ichida; context() xabari esa har qadamda yuboriladi — hisobga olinadi
             await emit(Usage(estimate_tokens(messages[1:]) + self.fixed_tokens, self.settings.num_ctx))
