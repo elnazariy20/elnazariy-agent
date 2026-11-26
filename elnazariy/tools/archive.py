@@ -76,6 +76,9 @@ def zip_extract(ctx, path: str, dest: str = ".") -> ToolResult:
             if not _inside(t, base):
                 return ToolResult(False, f"Yozuv papkadan tashqarida: {i.filename!r} — arxiv rad etildi")
             targets.append((i, t))
+        clash = [i.filename for i, t in targets if not i.is_dir() and t.exists()]
+        if clash:
+            return ToolResult(False, f"Mavjud fayllar bor, hech narsa yozilmadi: {', '.join(clash[:10])}")
         n = 0
         made_files: list = []
         made_dirs: list = []
@@ -88,8 +91,8 @@ def zip_extract(ctx, path: str, dest: str = ".") -> ToolResult:
                     continue
                 t.parent.mkdir(parents=True, exist_ok=True)
                 made_dirs += [p for p in new if p != t]
-                made_files.append(t)
                 with z.open(i) as fi, open(t, "xb") as fo:
+                    made_files.append(t)
                     left = i.file_size + 1  # eʼlon qilingan hajmdan ortiq oqim — rad
                     while chunk := fi.read(1 << 20):
                         left -= len(chunk)

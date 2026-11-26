@@ -107,3 +107,29 @@ def test_zip_extract_rollback_on_conflict(ctx):
     res = archive.zip_extract(ctx, "c.zip", "d")
     assert not res.ok and "oʻchirildi" in res.output
     assert not (ws / "d" / "x.txt").exists() and not (ws / "d" / "a").exists()
+
+
+def test_zip_extract_existing_file_survives(ctx):
+    ws = ctx.workspace
+    (ws / "d").mkdir()
+    (ws / "d" / "x.txt").write_bytes(b"USER DATA")
+    with zipfile.ZipFile(ws / "c.zip", "w") as z:
+        z.writestr("new.txt", "1")
+        z.writestr("x.txt", "zip")
+    res = archive.zip_extract(ctx, "c.zip", "d")
+    assert not res.ok and "x.txt" in res.output
+    assert (ws / "d" / "x.txt").read_bytes() == b"USER DATA"
+    assert not (ws / "d" / "new.txt").exists()
+
+
+def test_zip_create_skips_symlink(ctx):
+    ws = ctx.workspace
+    (ws / "p").mkdir()
+    (ws / "p" / "ok.txt").write_text("1", encoding="utf-8")
+    (ws / "real.txt").write_text("2", encoding="utf-8")
+    try:
+        (ws / "p" / "link.txt").symlink_to(ws / "real.txt")
+    except OSError:
+        pytest.skip("symlink ruxsati yoq")
+    assert archive.zip_create(ctx, ["p"], "o.zip").ok
+    assert zipfile.ZipFile(ws / "o.zip").namelist() == ["p/ok.txt"]
