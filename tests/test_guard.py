@@ -619,6 +619,24 @@ async def test_registry_write_tool_into_dotgit_asks_in_auto(settings, ws):
     assert not res.ok and len(asked) == 1
 
 
+async def test_registry_delete_path_into_dotgit_asks_in_auto(settings, ws):
+    calls, asked = [], []
+
+    @tool("delete_path", "oʻchiradi", risk="write")
+    async def delete_path(ctx, paths: list[str]) -> str:
+        calls.append(paths)
+        return "ok"
+
+    r = Registry()
+    r.add(delete_path)
+    ctx = _ctx(replace(settings, auto_approve=True), ws, asked, True)
+    assert (await r.call("delete_path", {"paths": ["a.txt"]}, ctx)).ok and asked == []
+    for target in (".git", "x/.git/hooks/pre-commit"):
+        asked.clear()
+        res = await r.call("delete_path", {"paths": ["a.txt", target]}, ctx)
+        assert res.ok and len(asked) == 1 and asked[0][1].startswith(DANGER_PREFIX)
+
+
 # 5 (N5): import yopilmasi va pytest konfiguratsiyasi
 def test_import_closure_analyzed(ws):
     (ws / "helper.py").write_text("import shutil\nshutil.rmtree('C:/Windows')\n", encoding="utf-8")

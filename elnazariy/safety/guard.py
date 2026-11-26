@@ -1123,7 +1123,8 @@ class _Analyzer:
 
     def _cache_key(self, f: Path, st, text: str) -> tuple:
         # mtime bir xil "tik"da qayta yozilsa ham: o'qilgan matnning xeshi ham kalitda
-        return (os.path.normcase(str(_full(f))), st.st_mtime_ns, st.st_size, hashlib.sha256(text.encode('utf-8', 'surrogatepass')).hexdigest(), len(text), str(self.ws),
+        return (os.path.normcase(str(_full(f))), st.st_mtime_ns, st.st_size,
+                hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest(), len(text), str(self.ws),
                 str(self.cwd), str(self.home), str(self.desktop), tuple(str(r) for r in self.extra_roots), self.depth)
 
     def _recheck(self, lookup: tuple) -> bool:

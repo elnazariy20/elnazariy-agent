@@ -72,6 +72,57 @@ def test_reports_missing_paths(settings, ws, monkeypatch):
     assert not res.ok and "yoq.txt" in res.output
 
 
+def test_flags_include_nuke_warnings():
+    assert trash.FOF_WANTNUKEWARNINGS == 0x4000
+
+
+def test_refuses_non_fixed_drive(settings, ws, monkeypatch):
+    (ws / "a.txt").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(trash, "_drive_type", lambda p: 4)
+    monkeypatch.setattr(trash, "send_to_recycle_bin", lambda p: pytest.fail("chaqirilmasligi kerak"))
+    res = trash.delete_path(_ctx(settings, ws), ["a.txt"])
+    assert not res.ok and "Savat yoʻq" in res.output and (ws / "a.txt").exists()
+
+
+def test_parent_and_child_only_parent(settings, ws, monkeypatch):
+    (ws / "p").mkdir()
+    (ws / "p" / "c.txt").write_text("x", encoding="utf-8")
+    sent = []
+    import shutil
+    monkeypatch.setattr(trash, "send_to_recycle_bin", lambda paths: (sent.extend(paths), [shutil.rmtree(p) for p in paths]))
+    res = trash.delete_path(_ctx(settings, ws), ["p", "p/c.txt"])
+    assert res.ok and [p.name for p in sent] == ["p"]
+
+
+def test_partial_failure_reports_both(settings, ws, monkeypatch):
+    (ws / "a.txt").write_text("x", encoding="utf-8")
+    (ws / "b.txt").write_text("x", encoding="utf-8")
+
+    def fake(paths):
+        paths[0].unlink()
+        raise OSError("boom")
+
+    monkeypatch.setattr(trash, "send_to_recycle_bin", fake)
+    res = trash.delete_path(_ctx(settings, ws), ["a.txt", "b.txt"])
+    assert not res.ok and "Savatga oʻtkazildi: a.txt" in res.output and "Oʻchirilmadi: b.txt" in res.output
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="faqat Windows")
+def test_junction_removes_link_only(settings, ws, monkeypatch):
+    import subprocess
+    target = ws / "maqsad"
+    target.mkdir()
+    (target / "f.txt").write_text("x", encoding="utf-8")
+    link = ws / "havola"
+    r = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=False, capture_output=True)
+    if r.returncode != 0:
+        pytest.skip("junction yaratib boʻlmadi")
+    monkeypatch.setattr(trash, "send_to_recycle_bin", lambda p: pytest.fail("chaqirilmasligi kerak"))
+    res = trash.delete_path(_ctx(settings, ws), ["havola"])
+    assert res.ok and "havola oʻchirildi (manzil saqlandi)" in res.output
+    assert not link.exists() and (target / "f.txt").exists()
+
+
 def test_registered(settings):
     from elnazariy.runtime import build_registry
 

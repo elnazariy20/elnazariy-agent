@@ -8,9 +8,10 @@ import inspect
 import sys
 import types
 import typing
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Literal
+from typing import Any, Literal
 
 from elnazariy.config import Settings
 
@@ -195,8 +196,10 @@ _CODE_ARTIFACT_EXTS = (".pyc", ".pyd", ".so", ".dll", ".exe", ".com")
 def _dotgit_write(kwargs: dict, ws: Path) -> tuple[str, str] | None:
     """Yozish asbobining nishoni .git ichida (hook/config) yoki kompilyatsiya qilingan kod fayli
     (__pycache__, .pyc/.pyd/.dll...) bo'lsa — (yo'l, sabab). Bunday yozish keyin kod bajarishi mumkin."""
-    for key in ("path", "out_path"):
-        value = kwargs.get(key)
+    values = [kwargs.get("path"), kwargs.get("out_path")]
+    extra = kwargs.get("paths")  # delete_path: yoʻllar roʻyxati
+    values += list(extra) if isinstance(extra, (list, tuple)) else [extra]
+    for value in values:
         if isinstance(value, str) and value.strip():
             raw = Path(value.strip())
             full = raw if raw.is_absolute() else ws / raw
@@ -261,7 +264,7 @@ class Registry:
     def remove(self, name: str) -> None:
         self._tools.pop(name, None)
 
-    def subset(self, only: list[str] | None = None, exclude: tuple[str, ...] = ()) -> "Registry":
+    def subset(self, only: list[str] | None = None, exclude: tuple[str, ...] = ()) -> Registry:
         r = Registry()
         r._tools = {n: s for n, s in self._tools.items() if (only is None or n in only) and n not in exclude}
         return r
