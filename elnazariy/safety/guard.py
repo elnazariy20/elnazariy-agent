@@ -13,6 +13,7 @@ import ast
 import configparser
 import fnmatch
 import glob
+import hashlib
 import json
 import os
 import re
@@ -1122,7 +1123,7 @@ class _Analyzer:
 
     def _cache_key(self, f: Path, st, text: str) -> tuple:
         # mtime bir xil "tik"da qayta yozilsa ham: o'qilgan matnning xeshi ham kalitda
-        return (os.path.normcase(str(_full(f))), st.st_mtime_ns, st.st_size, hash(text), len(text), str(self.ws),
+        return (os.path.normcase(str(_full(f))), st.st_mtime_ns, st.st_size, hashlib.sha256(text.encode('utf-8', 'surrogatepass')).hexdigest(), len(text), str(self.ws),
                 str(self.cwd), str(self.home), str(self.desktop), tuple(str(r) for r in self.extra_roots), self.depth)
 
     def _recheck(self, lookup: tuple) -> bool:
@@ -1722,10 +1723,11 @@ _PYC_CACHE: OrderedDict = OrderedDict()  # (manba, kesh) holati → tekshiruv na
 def _pyc_key(src: Path, pyc: Path) -> tuple | None:
     try:
         a, b = src.stat(), pyc.stat()
+        sha = (hashlib.sha256(src.read_bytes()).hexdigest(), hashlib.sha256(pyc.read_bytes()).hexdigest())
     except OSError:
         return None
     return (os.path.normcase(str(src)), a.st_mtime_ns, a.st_size, os.path.normcase(str(pyc)), b.st_mtime_ns,
-            b.st_size, sys.executable)
+            b.st_size, sha, sys.executable)
 
 
 def _untrusted_pycs(pairs: list[tuple[Path, Path]]) -> list[tuple[Path, Path]]:
@@ -1930,7 +1932,7 @@ _WRITER_ATTRS = {
 }
 _WRITER_DOTTED = {"scipy.io.wavfile.write"}
 _WRITER_KWARGS = ("path", "path_or_buf", "buf", "fname", "file", "filename", "excel_writer", "output", "fp", "f",
-                  "target")
+                  "target", "file_name", "path_or_buffer", "fid", "path_or_stream", "where", "uri")
 # yozuvchi NOMI bo'yicha (fail-closed): har qanday obyektda shu nom bilan boshlangan usul — yo'l argumenti tekshiriladi
 _WRITER_NAME_RE = re.compile(r"(?i)^(write|save|dump|to_|export|mmwrite|savez|savetxt|tofile|netcdf_file|"
                              r"excelwriter|imwrite|imsave)")
@@ -2356,6 +2358,8 @@ class _PyChecker(ast.NodeVisitor):
             (k.value for k in node.keywords if k.arg in _WRITER_KWARGS), None)
         if target is not None:
             self._write_target(target, "faylga yozuvchi usul")
+        elif node.keywords and not node.args:
+            self.ask("faylga yozuvchi usul: yoʻl kaliti nomaʼlum (nishonni tekshirib boʻlmaydi)")
 
     def _sql(self, node) -> None:
         q = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg in ("query", "sql")), None)

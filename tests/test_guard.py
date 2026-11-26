@@ -1155,3 +1155,39 @@ def test_round5_pyc_verifier_skipped_when_already_ask(ws, monkeypatch):
     monkeypatch.setattr(guard, "_untrusted_pycs", lambda pairs: called.append(pairs) or [])
     assert check_powershell("python main.py", ws, ws).level == "ask"
     assert called == []
+
+
+# ---- Task 1 qarori: nomaʼlum kalitli writer, qoʻshimcha yoʻl kalitlari, kesh sha256 ----
+@pytest.mark.parametrize("code", [
+    "import duckdb\nduckdb.sql('select 1').write_csv(file_name=SU, header=False)",
+    "import pandas as pd\ndf = pd.DataFrame()\ndf.to_csv(file_name=SU)",
+    "import pandas as pd\ndf = pd.DataFrame()\ndf.to_parquet(path_or_buffer=SU)",
+    "import pandas as pd\ndf = pd.DataFrame()\ndf.to_xml(path_or_buffer=SU)",
+    "import numpy as np\nnp.zeros(1).tofile(fid=SU)",
+    "import pandas as pd\ndf = pd.DataFrame()\ndf.to_markdown(uri=SU)",
+])
+def test_writer_extra_path_keywords_not_ok(code, ws):
+    assert check_python(code.replace("SU", repr(SU)), ws, ws).level != "ok"
+
+
+def test_writer_unknown_keywords_only_asks(ws):
+    assert check_python("import pandas as pd\ndf = pd.DataFrame()\ndf.write_csv(header=False)", ws, ws).level == "ask"
+
+
+def test_writer_no_args_ok(ws):
+    assert check_python("import pandas as pd\ndf = pd.DataFrame()\ndf.to_string()", ws, ws).level == "ok"
+
+
+def test_cache_same_size_same_mtime_swap_reevaluated(ws):
+    import os
+
+    h = ws / "helper.py"
+    h.write_bytes(b"def f():\n    return 1\n" + b"#" * 40 + b"\n")
+    (ws / "main.py").write_text("import helper\nprint(helper.f())\n", encoding="utf-8")
+    assert check_powershell("python main.py", ws, ws).level == "ok"
+    st = h.stat()
+    evil = b"import os\nos.system(x)\n"
+    h.write_bytes(evil + b"#" * (st.st_size - len(evil) - 1) + b"\n")
+    assert h.stat().st_size == st.st_size
+    os.utime(h, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert check_powershell("python main.py", ws, ws).level == "ask"
