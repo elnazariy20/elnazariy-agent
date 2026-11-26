@@ -38,7 +38,7 @@ def remind(ctx, qachon: str, matn: str) -> ToolResult:
     return ToolResult(True, f"Eslatma: {format_due(due)} — {matn}")
 
 
-@tool("reminders_list", "Kutilayotgan eslatmalar roʻyxati (id, vaqt, matn).", risk="read")
+@tool("reminders_list", "Kutilayotgan eslatmalar roʻyxati (id, vaqt, matn). Eslatmalar umumiy: bitta foydalanuvchili ilova, barcha suhbatlardagilar chiqadi.", risk="read")
 def reminders_list(ctx) -> ToolResult:
     items = _store(ctx).list_reminders()
     if not items:
@@ -47,7 +47,7 @@ def reminders_list(ctx) -> ToolResult:
         f"{r['id']}  {format_due(datetime.fromtimestamp(r['due']))} — {r['text']}" for r in items))
 
 
-@tool("reminder_cancel", "Eslatmani id boʻyicha bekor qiladi (id — reminders_list dan).", risk="write",
+@tool("reminder_cancel", "Eslatmani id boʻyicha bekor qiladi (id — reminders_list dan). Eslatmalar umumiy (bitta foydalanuvchili ilova): istalgan suhbatdagisini bekor qilish mumkin.", risk="write",
       params={"id": "eslatma id si"})
 def reminder_cancel(ctx, id: str) -> ToolResult:
     if _store(ctx).cancel_reminder(id.strip()):

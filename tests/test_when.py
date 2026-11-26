@@ -19,7 +19,7 @@ CASES = [
     ("30 daqiqadan keyin", d(2026, 11, 25, 14, 30)),
     ("30 дақиқадан кейин", d(2026, 11, 25, 14, 30)),
     ("2 soatdan keyin", d(2026, 11, 25, 16)),
-    ("1 haftadan keyin", d(2026, 12, 2, 14)),
+    ("1 haftadan keyin", d(2026, 12, 2, 9)),  # kun/hafta birligi, vaqtsiz -> 09:00
     ("yarim soatdan keyin", d(2026, 11, 25, 14, 30)),
     ("soat 10 da", d(2026, 11, 26, 10)),  # oʻtib ketgan bugungi vaqt -> ertaga
     ("soat 16 da", d(2026, 11, 25, 16)),
@@ -37,6 +37,15 @@ CASES = [
     ("indinga", d(2026, 11, 27, 9)),
     ("bugun soat 15:45", d(2026, 11, 25, 15, 45)),
     ("ertaga", d(2026, 11, 26, 9)),
+    ("3 kundan keyin soat 10 da", d(2026, 11, 28, 10)),
+    ("2 kundan keyin ertalab 8da", d(2026, 11, 27, 8)),
+    ("3 kundan keyin", d(2026, 11, 28, 9)),
+    ("1 haftadan song soat 15 da", d(2026, 12, 2, 15)),
+    ("1.5 soatdan keyin", d(2026, 11, 25, 15, 30)),
+    ("1,5 soatdan keyin", d(2026, 11, 25, 15, 30)),
+    ("30 daqiqadan so'ng", d(2026, 11, 25, 14, 30)),
+    ("30 daqiqadan soʻng", d(2026, 11, 25, 14, 30)),
+    ("yarim soatdan song", d(2026, 11, 25, 14, 30)),
     ("chorshanba soat 10", d(2026, 12, 2, 10)),  # bugun, vaqti oʻtgan -> keyingi hafta
 ]
 

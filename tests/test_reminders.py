@@ -1,5 +1,6 @@
 import asyncio
 import subprocess
+import sys
 import time
 from datetime import datetime
 from types import SimpleNamespace
@@ -159,6 +160,7 @@ def test_send_toast_safe_invocation(monkeypatch):
 
     monkeypatch.setattr(sched.subprocess, "run", fake_run)
     monkeypatch.setattr(sched.sys, "platform", "win32")
+    monkeypatch.setattr(sched, "register_aumid", lambda: True)
     evil = "'; Remove-Item C:\\ -Recurse; '"
     assert send_toast("Elnazariy", evil) is True
     assert isinstance(calls["args"], list) and "-EncodedCommand" in calls["args"]
@@ -166,3 +168,35 @@ def test_send_toast_safe_invocation(monkeypatch):
     assert "Remove-Item" in calls["kw"]["env"]["ELNAZARIY_TOAST_XML"]
     assert calls["kw"]["timeout"] and calls["kw"]["creationflags"] == 0x08000000
     assert calls["kw"].get("shell") is not True
+    assert calls["kw"]["env"]["ELNAZARIY_TOAST_APPID"] == "Elnazariy"
+
+
+def test_send_toast_falls_back_to_powershell_aumid(monkeypatch):
+    calls = {}
+    monkeypatch.setattr(sched.subprocess, "run",
+                        lambda a, **kw: calls.update(kw=kw) or subprocess.CompletedProcess(a, 0))
+    monkeypatch.setattr(sched.sys, "platform", "win32")
+    monkeypatch.setattr(sched, "register_aumid", lambda: False)
+    assert send_toast("t", "b")
+    assert calls["kw"]["env"]["ELNAZARIY_TOAST_APPID"] == sched.FALLBACK_APP_ID
+
+
+def test_register_aumid_writes_hkcu_values(monkeypatch):
+    import contextlib
+    import types
+
+    log = []
+    fake = types.SimpleNamespace(
+        HKEY_CURRENT_USER="HKCU", KEY_SET_VALUE=2, REG_SZ=1, REG_DWORD=4,
+        CreateKeyEx=lambda root, path, res, access: log.append(("key", root, path)) or contextlib.nullcontext("K"),
+        SetValueEx=lambda key, name, res, typ, val: log.append((name, typ, val)))
+    monkeypatch.setitem(sys.modules, "winreg", fake)
+    assert sched.register_aumid() is True
+    assert log == [("key", "HKCU", r"Software\Classes\AppUserModelId\Elnazariy"),
+                   ("DisplayName", 1, "Elnazariy"), ("ShowInActionCenter", 4, 1)]
+
+    def boom(*a):
+        raise PermissionError("x")
+
+    fake.CreateKeyEx = boom
+    assert sched.register_aumid() is False

@@ -54,15 +54,21 @@ def parse_when(text: str, now: datetime) -> datetime | None:
         return None
 
     # ---- nisbiy: «30 daqiqadan keyin», «yarim soatdan keyin»
-    if re.search(r"\byarim soat(?:dan)? keyin\b", s):
+    if re.search(r"\byarim soat(?:dan)? (?:keyin|song)\b", s):
         return (now + timedelta(minutes=30)).replace(second=0, microsecond=0)
-    m = re.search(r"\b(\d+|" + "|".join(_NUM_WORDS) + r") ?(daqiqa|minut|soat|kun|hafta)(?:dan)? keyin\b", s)
-    if m:
-        n = int(m.group(1)) if m.group(1).isdigit() else _NUM_WORDS[m.group(1)]
-        return (now + timedelta(**{_UNITS[m.group(2)]: n})).replace(second=0, microsecond=0)
-
+    m, s2 = _take(r"\b(\d+(?:[.,]\d+)?|" + "|".join(_NUM_WORDS) + r") ?(daqiqa|minut|soat|kun|hafta)(?:dan)? "
+                  r"(?:keyin|song)\b", s)
     day = None  # aniq sana (date) yoki None
     explicit_date = False
+    relative_day = False
+    if m:
+        num = m.group(1)
+        n = _NUM_WORDS[num] if num in _NUM_WORDS else float(num.replace(",", "."))
+        delta = timedelta(**{_UNITS[m.group(2)]: n})
+        if m.group(2) in ("kun", "hafta"):
+            day, relative_day, s = (now + delta).date(), True, s2  # vaqt keyingi qadamlarda (aytilmasa 09:00)
+        else:
+            return (now + delta).replace(second=0, microsecond=0)
     # ---- sana
     m, s = _take(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b", s)
     if m:
@@ -112,9 +118,8 @@ def parse_when(text: str, now: datetime) -> datetime | None:
         return None
 
     # ---- kun soʻzlari / hafta kuni
-    relative_day = False
     for word, delta in (("bugun", 0), ("ertaga", 1), ("indin", 2)):
-        if re.search(r"\b" + word, s):
+        if day is None and re.search(r"\b" + word, s):
             day, relative_day = (now + timedelta(days=delta)).date(), True
             break
     wd = next((i for i, w in enumerate(WEEKDAYS) if re.search(r"\b" + w, s)), None)

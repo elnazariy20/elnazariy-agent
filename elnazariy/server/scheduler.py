@@ -16,6 +16,9 @@ from xml.sax.saxutils import escape
 from elnazariy.store import SessionStore
 
 APP_ID = "Elnazariy"
+# Oʻrnatilgan Windows PowerShell AUMID si: oʻz AppId ni roʻyxatga olib boʻlmasa shu bilan koʻrsatiladi
+FALLBACK_APP_ID = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe"
+AUMID_KEY = "Software\\Classes\\AppUserModelId\\" + APP_ID
 TOAST_TIMEOUT = 15
 CREATE_NO_WINDOW = 0x08000000
 LATE_SECONDS = 120  # shundan ortiq kechiksa «(kechikdi)» (kompyuter uxlagan/oʻchiq boʻlgan)
@@ -23,13 +26,13 @@ LATE_MARK = " (kechikdi)"
 log = logging.getLogger(__name__)
 
 # Statik skript: matn unga faqat muhit oʻzgaruvchisi orqali keladi (buyruq matniga qoʻshilmaydi).
-_TOAST_SCRIPT = f"""$ErrorActionPreference = 'Stop'
+_TOAST_SCRIPT = """$ErrorActionPreference = 'Stop'
 [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
 $xml.LoadXml($env:ELNAZARIY_TOAST_XML)
 $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{APP_ID}').Show($toast)
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:ELNAZARIY_TOAST_APPID).Show($toast)
 """
 _BAD_XML_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
@@ -44,12 +47,26 @@ def build_toast_xml(title: str, body: str) -> str:
             "</binding></visual></toast>")
 
 
+def register_aumid() -> bool:
+    """AppId ni HKCU ga yozadi (admin kerak emas, idempotent): roʻyxatsiz AppId bilan Windows 11 toast ni tashlab yuboradi."""
+    try:
+        import winreg
+
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, AUMID_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, APP_ID)
+            winreg.SetValueEx(key, "ShowInActionCenter", 0, winreg.REG_DWORD, 1)
+        return True
+    except (ImportError, OSError):
+        return False
+
+
 def send_toast(title: str, body: str) -> bool:
     """Windows bildirishnomasi. Matn XML-escape qilinadi va muhit oʻzgaruvchisi orqali beriladi."""
     if sys.platform != "win32":
         return False
     encoded = base64.b64encode(_TOAST_SCRIPT.encode("utf-16-le")).decode("ascii")
-    env = {**os.environ, "ELNAZARIY_TOAST_XML": build_toast_xml(title, body)}
+    app_id = APP_ID if register_aumid() else FALLBACK_APP_ID
+    env = {**os.environ, "ELNAZARIY_TOAST_XML": build_toast_xml(title, body), "ELNAZARIY_TOAST_APPID": app_id}
     try:
         r = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
