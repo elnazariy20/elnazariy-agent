@@ -39,6 +39,8 @@ class ToolContext:
     agent: Any = None
     # joriy navbat identifikatori (Agent._loop o'rnatadi); bo'sh bo'lsa checkpoint olinmaydi
     turn_id: str = ""
+    # shu suhbatda oʻqilgan/yozilgan fayllar (Agent.seen_files); None — tekshiruv yoʻq (eski xatti-harakat)
+    seen: set | None = None
 
 
 @dataclass

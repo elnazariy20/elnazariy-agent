@@ -16,10 +16,22 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
 from elnazariy.agent.context import estimate_tokens
+from elnazariy.agent.discipline import (
+    ERROR_REPORT,
+    EXEC_RUN,
+    REPRODUCE,
+    VERIFY,
+    VERIFY_FAILED,
+    file_key,
+    is_code,
+    output_notes,
+    run_failed,
+)
 from elnazariy.agent.events import (
     Done,
     Error,
     Event,
+    Step,
     TextDelta,
     Thinking,
     ToolEnd,
@@ -39,6 +51,14 @@ RETRY_UZ = ("Javobing oʻzbek tilida emas. Xuddi shu javobni faqat oʻzbek tilid
 RETRY_CLAIM = ("Sen oʻzgartirdim/yaratdim deb aytding, lekin bu navbatda hech qanday faylni oʻzgartirmading "
                "(edit_file, write_file va h.k. chaqirilmadi). Agar oʻzgartirish kerak boʻlsa, hozir asbob bilan "
                "haqiqatan bajar va tekshir. Kerak boʻlmasa — nima qilganingni rostini ayt.")
+NUDGE_TEXT = {"uz": RETRY_UZ, "claim": RETRY_CLAIM, "verify": VERIFY, "verify_failed": VERIFY_FAILED}
+NUDGES = tuple(NUDGE_TEXT.values())  # loop qoʻshadigan «user» tuzatishlari — server ularni haqiqiy savol deb sanamaydi
+STEP_TEXT = {"verify": "Tekshiruv: kod hali ishga tushirilmagan — ishga tushirib tekshirilmoqda",
+             "verify_failed": "Tekshiruv: oxirgi ishga tushirishda xato — tuzatilmoqda",
+             "reproduce": "Avval xato qayta koʻrilmoqda (dastur ishga tushiriladi)",
+             "claim": "Tekshiruv: «oʻzgartirdim» deyildi, lekin fayl oʻzgarmagan"}
+CODE_WRITERS = {"write_file", "edit_file"}
+LESSON_KINDS = {"reproduce", "verify", "verify_failed", "read_before_write"}
 INTERRUPTED = "[Bu vazifa toʻxtatildi va tugallanmadi. Keyingi xabar — yangi koʻrsatma, avval oʻshani bajar.]"
 REPEATED = ("[Bu chaqiruv shu navbatda aynan shu argumentlar bilan allaqachon bajarilgan — natija oʻzgarmaydi. "
             "Takrorlama: boshqa yoʻl tanla yoki foydalanuvchiga ayt.]\n")
@@ -100,7 +120,13 @@ class Agent:
         context: Callable[[], str] | None = None,
         inherit_turn_id: bool = False,
         fixed_tokens: int = 0,
+        lessons: Callable[[str], str] | None = None,
+        on_lessons: Callable[[str, list[str]], None] | None = None,
     ):
+        self.on_lessons = on_lessons  # navbatda ishlagan tuzatishlar → saboq sifatida saqlash
+        self.lessons = lessons  # oldingi xatolardan saboqlar (agent/lessons.py) — context() xabariga qoʻshiladi
+        self.seen_files: set[str] = set()  # shu suhbatda oʻqilgan/yozilgan fayllar (read-before-write)
+        self.last_lessons: list[str] = []  # shu navbatda ishlagan tuzatishlar (saboq yozish uchun)
         self.fixed_tokens = fixed_tokens  # statik prompt + asboblar sxemasi (taxminiy tokenlar)
         self.settings = settings
         self.llm = llm
@@ -115,6 +141,7 @@ class Agent:
 
     def reset(self) -> None:
         self.history = []
+        self.seen_files.clear()
 
     def load_history(self, messages: list[dict]) -> None:
         """Eski (yopilmagan) uzilgan navbatlarni ham tuzatadi: asbob natijasidan keyin darhol yangi savol
@@ -139,6 +166,7 @@ class Agent:
 
         ctx = self.ctx_factory(emit)
         ctx.agent = self
+        ctx.seen = self.seen_files
         task = asyncio.create_task(self._guarded_loop(user_text, ctx, emit, images))
         try:
             while True:
@@ -175,17 +203,31 @@ class Agent:
             message["images"] = list(images)  # yo'llar; base64 ga Ollama mijozi o'giradi
         self.history.append(message)
         max_steps = self.settings.max_steps
-        retry_at: int | None = None  # tuzatish so'rovi (til yoki soxta da'vo) qo'shilgan joy — bir martalik
+        spans: list[int] = []  # tuzatish so'rovlari qo'shilgan joylar — Done da tarixdan o'chiriladi
+        nudged: set[str] = set()  # har tur tuzatish navbatda bir martalik (sikl bo'lmasin)
         changed = False  # shu navbatda fayl/tizim haqiqatan o'zgartirildimi (write/exec asbobi muvaffaqiyatli)
         done_calls: dict[str, str] = {}  # shu navbatdagi o'qish chaqiruvlari → natija (takrorni oldini olish)
         empty_streak = 0
         wanted = requested_count(user_text)
         wants_desktop = bool(DESKTOP_WORDS.search(user_text))
+        reports_error = bool(ERROR_REPORT.search(user_text))
+        ran_exec = False  # shu navbatda dastur/test ishga tushirildimi
+        code_dirty = False  # kod yozildi, lekin keyin muvaffaqiyatli ishga tushirilmadi
+        last_run_failed = False
+        touched_code = False  # shu navbatda kod fayli yozildimi (VERIFY_FAILED faqat shunda)
+        self.last_lessons = []
+        lesson_text = ""
+        if self.lessons is not None:
+            try:
+                lesson_text = self.lessons(user_text.split("\n\n[")[0])  # biriktirma izohisiz
+            except Exception:  # noqa: BLE001 — saboqlar ixtiyoriy, xatosi navbatni buzmasin
+                lesson_text = ""
         for _ in range(max_steps):
             messages = [{"role": "system", "content": self.system_prompt()}]
             extra = 0
-            if self.context is not None:
-                ctx_msg = {"role": "system", "content": self.context()}
+            if self.context is not None or lesson_text:
+                base = self.context() if self.context is not None else ""
+                ctx_msg = {"role": "system", "content": base + (f"\n\n{lesson_text}" if lesson_text else "")}
                 messages.append(ctx_msg)
                 extra = estimate_tokens([ctx_msg])  # har qadamda yuboriladi — tarix byudjetidan ayiriladi
             trimmed = self.trim(self.history, extra)
@@ -203,20 +245,37 @@ class Agent:
 
             if not calls:
                 final = normalize_uz(text.strip())
-                nudge = None
-                if not looks_uzbek(final):
+                kind = None
+                if not looks_uzbek(final) and "uz" not in nudged:
                     # eval: kichik model ba'zan turkcha/inglizcha uydiradi — bir marta o'zbekcha qayta yozdiramiz
-                    nudge = RETRY_UZ
-                elif not changed and CLAIMED_CHANGE.search(final):
+                    kind = "uz"
+                elif not changed and CLAIMED_CHANGE.search(final) and "claim" not in nudged:
                     # eval: model "tuzatdim" dedi, lekin hech narsani o'zgartirmadi
-                    nudge = RETRY_CLAIM
-                if nudge and retry_at is None:
-                    retry_at = len(self.history)
-                    self.history += [{"role": "assistant", "content": final}, {"role": "user", "content": nudge}]
+                    kind = "claim"
+                elif last_run_failed and touched_code and "verify_failed" not in nudged:
+                    # eval kod_xato: oxirgi ishga tushirish xato bergan, lekin model «tayyor» dedi
+                    kind = "verify_failed"
+                elif code_dirty and "verify" not in nudged and "verify_failed" not in nudged:
+                    # eval kod_xato/kod_cli: kod yozildi, ishga tushirilmadi yoki natija tekshirilmadi
+                    kind = "verify"
+                if kind:
+                    nudged.add(kind)
+                    if kind in STEP_TEXT:
+                        await emit(Step(STEP_TEXT[kind]))
+                    spans.append(len(self.history))
+                    self.history += [{"role": "assistant", "content": final}, {"role": "user", "content": NUDGE_TEXT[kind]}]
                     continue
-                if retry_at is not None:
-                    del self.history[retry_at:retry_at + 2]  # rad etilgan javob va tuzatish so'rovi tarixda qolmaydi
+                for at in reversed(spans):
+                    del self.history[at:at + 2]  # rad etilgan javob va tuzatish so'rovi tarixda qolmaydi
                 self.history.append({"role": "assistant", "content": final})
+                # tuzatish ishlagan bo'lsa (kod oxirida muvaffaqiyatli ishladi) — saboq sifatida yoziladi
+                if not code_dirty and not last_run_failed and (ran_exec or nudged == {"read_before_write"}):
+                    self.last_lessons = sorted(nudged & LESSON_KINDS)
+                    if self.last_lessons and self.on_lessons is not None:
+                        try:
+                            self.on_lessons(user_text, self.last_lessons)
+                        except Exception:  # noqa: BLE001 — saboq yozilmasa ham javob yetkaziladi
+                            traceback.print_exc()
                 await emit(Done(final))
                 return
 
@@ -231,10 +290,19 @@ class Agent:
                 spec = self.registry.spec(call.name)
                 key = f"{call.name}:{json.dumps(call.arguments, sort_keys=True, ensure_ascii=False)}"
                 is_read = spec is not None and spec.risk == "read"
+                is_write = call.name in CODE_WRITERS  # faqat matn/kod yozuvchilar (pdf_export, git emas)
+                target = _written_path(call.arguments, ctx.workspace) if is_write else None
                 if is_read and key in done_calls:
                     # eval/suhbat: model bir xil qidiruvni ketma-ket takrorlardi — qayta bajarmaymiz
                     raw = done_calls[key]
                     ok, output, out_files = True, REPEATED + raw, []
+                elif (reports_error and is_write and is_code(target) and target.exists() and not ran_exec
+                      and "reproduce" not in nudged):
+                    # eval kod_xato: model xatoni ishga tushirib koʻrmasdan main.py ni butunlay qayta yozdi
+                    nudged.add("reproduce")
+                    await emit(Step(STEP_TEXT["reproduce"]))
+                    ok, raw, out_files = False, REPRODUCE, []
+                    output = raw
                 else:
                     result = await self.registry.call(call.name, call.arguments, ctx)
                     ok, raw, out_files = result.ok, result.output, result.files
@@ -244,6 +312,21 @@ class Agent:
                         done_calls.clear()  # tizim o'zgardi — oldingi o'qishlar eskirgan
                     elif is_read:
                         done_calls[key] = raw
+                    if not result.ok and is_write and "oʻqilmagan" in raw:
+                        nudged.add("read_before_write")
+                    if result.ok and is_write and is_code(target):
+                        code_dirty = touched_code = True
+                    if result.ok and spec is not None and spec.risk in ("write", "exec"):
+                        # agent oʻzi yaratgan fayllar (excel_write, run_python ...) — keyin ustidan yozish mumkin
+                        for f in result.files or []:
+                            fp = Path(f) if Path(f).is_absolute() else Path(ctx.workspace) / f
+                            self.seen_files.add(file_key(fp.resolve()))
+                    if call.name in EXEC_RUN:
+                        ran_exec = True
+                        last_run_failed = run_failed(result.ok, raw)
+                        if not last_run_failed:
+                            code_dirty = False
+                        output += output_notes(raw)
                 if is_read:
                     # natijasiz qidiruvlar ketma-ket ko'paysa — to'xtashni aytamiz (suhbatda 12 ta bo'sh qidiruv bo'lgan)
                     empty_streak = empty_streak + 1 if EMPTY.match(raw.strip()) else 0

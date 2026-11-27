@@ -77,3 +77,10 @@ class Done(Event):
 class Error(Event):
     type: ClassVar[str] = "error"
     message: str
+
+
+@dataclass
+class Step(Event):
+    """Harness bosqichi (tekshiruv, qayta ishga tushirish) — foydalanuvchiga «jarayon» sifatida koʻrsatiladi."""
+    type: ClassVar[str] = "step"
+    text: str

@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 
 from elnazariy import __version__
 from elnazariy.agent.events import ApprovalRequest, Done, Error
-from elnazariy.agent.loop import RETRY_CLAIM, RETRY_UZ
+from elnazariy.agent.loop import NUDGES
 from elnazariy.config import Settings
 from elnazariy.runtime import build_registry
 from elnazariy.safety.guard import DANGER_PREFIX
@@ -119,7 +119,7 @@ def build_preview(p: Path, sid: str, raw_path: str, sheet: str | None = None) ->
 
 def _is_real_user(m: dict) -> bool:
     """Foydalanuvchi navbati (loop qo'shgan RETRY_* tuzatish so'rovlari emas)."""
-    return m.get("role") == "user" and m.get("content") not in (RETRY_UZ, RETRY_CLAIM)
+    return m.get("role") == "user" and m.get("content") not in NUDGES
 
 
 def _last_real_user(messages: list[dict]) -> int | None:

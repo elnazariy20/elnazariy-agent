@@ -8,6 +8,14 @@ import re
 import time
 from pathlib import Path, PurePosixPath
 
+from elnazariy.agent.discipline import (
+    NO_DEPS,
+    REWRITE_NOTE,
+    file_key,
+    is_code,
+    missing_imports,
+    mostly_rewritten,
+)
 from elnazariy.tools.paths import SECRET_NAMES, rel, resolve_path
 from elnazariy.tools.registry import ToolResult, tool
 
@@ -121,6 +129,7 @@ def read_file(ctx, path: str, offset: int = 1, limit: int = 400) -> ToolResult:
                     line = line[:LINE_CUT] + "…"
                 out.append(f"{total:>6}→{line}")
     shown_end = min(total, offset + limit - 1)
+    _mark_seen(ctx, p)
     header = f"{rel(p, ctx.workspace)} — jami {total} qator"
     if total and (offset > 1 or shown_end < total):
         header += f" (koʻrsatilgan: {offset}-{shown_end})"
@@ -271,11 +280,40 @@ def write_file(ctx, path: str, content: str) -> ToolResult:
     if p.is_dir():
         return ToolResult(False, f"Bu papka: {path}")
     existed = p.exists()
+    seen = getattr(ctx, "seen", None)
+    if existed and seen is not None and file_key(p) not in seen:
+        # eval kod_cli: model foydalanuvchining matn.txt faylini oʻqimasdan oʻz matni bilan almashtirdi
+        return ToolResult(False, (
+            f"{p.name} allaqachon mavjud va bu suhbatda oʻqilmagan — ustidan yozilmadi. Avval read_file bilan oʻqi; "
+            "qisman oʻzgartirish uchun edit_file ishlat. Foydalanuvchi faylini oʻz sinov matning bilan almashtirma — "
+            "sinov uchun yangi fayl yarat."))
+    old = ""
+    if existed and is_code(p):
+        try:
+            old = read_text(p)
+        except OSError:
+            old = ""
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(content, encoding="utf-8", newline="")
+    _mark_seen(ctx, p)
     name = rel(p, ctx.workspace)
     n = content.count("\n") + (0 if content.endswith("\n") or not content else 1)
-    return ToolResult(True, f"{'Yangilandi' if existed else 'Yaratildi'}: {name} ({n} qator)", files=[name])
+    note = REWRITE_NOTE if old and mostly_rewritten(old, content) else ""
+    note += _deps_note(p, content, ctx.workspace)
+    return ToolResult(True, f"{'Yangilandi' if existed else 'Yaratildi'}: {name} ({n} qator){note}", files=[name])
+
+
+def _mark_seen(ctx, p: Path) -> None:
+    seen = getattr(ctx, "seen", None)
+    if seen is not None:
+        seen.add(file_key(p))
+
+
+def _deps_note(p: Path, content: str, workspace) -> str:
+    if p.suffix.lower() != ".py":
+        return ""
+    mods = missing_imports(content, Path(workspace))
+    return NO_DEPS.format(mods=", ".join(mods)) if mods else ""
 
 
 @tool(
@@ -314,7 +352,9 @@ def edit_file(ctx, path: str, old: str, new: str, replace_all: bool = False) -> 
     else:
         data = text.encode("utf-8")
     p.write_bytes(data)
+    _mark_seen(ctx, p)
     name = rel(p, ctx.workspace)
+    note += _deps_note(p, text, ctx.workspace)
     return ToolResult(True, f"Tahrirlandi: {name} ({count} joy){note}", files=[name])
 
 

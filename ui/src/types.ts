@@ -32,6 +32,7 @@ export type ServerEvent =
   | { type: "tool_end"; id: string; name: string; ok: boolean; output: string; files: string[] }
   | { type: "approval"; id: string; tool: string; summary: string; danger?: boolean; no_always?: boolean }
   | { type: "todo"; items: TodoItem[] }
+  | { type: "step"; text: string }
   | { type: "done"; text: string }
   | { type: "error"; message: string }
   | { type: "settings"; auto_approve: boolean; model: string }

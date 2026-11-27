@@ -63,6 +63,17 @@ function Approval({ item, onDecide }: { item: Extract<Item, { kind: "approval" }
   );
 }
 
+export function PhaseBar({ busy, phase, steps }: { busy: boolean; phase: string; steps: number }) {
+  if (!busy || !phase) return null;
+  return (
+    <div id="phase-bar" role="status" aria-live="polite">
+      <span className="spin" />
+      <span className="t">{phase}</span>
+      {steps > 0 && <span className="n">{steps}-qadam</span>}
+    </div>
+  );
+}
+
 export function TodoPanel({ todo }: { todo: TodoItem[] }) {
   if (!todo.length || todo.every((t) => t.status === "bajarildi")) return null;
   const mark: Record<string, IconName> = { kutilmoqda: "circle", bajarilmoqda: "circleHalf", bajarildi: "circleCheck" };
