@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from elnazariy.agent import lessons
 from elnazariy.agent.context import CHARS_PER_TOKEN, make_trimmer
 from elnazariy.agent.loop import Agent
 from elnazariy.agent.prompt import build_context, build_static_prompt
@@ -80,6 +81,8 @@ def default_agent_factory(settings: Settings, registry: Registry):
             # MCP asboblari keyin qo'shilishi mumkin — har agent yaratilganda qayta hisoblanadi
             trim=make_trimmer(sess_settings.num_ctx, fixed),
             fixed_tokens=fixed,
+            lessons=lambda q: lessons.relevant(sess_settings.home, q),
+            on_lessons=lambda q, kinds: lessons.record_turn(sess_settings.home, q, kinds),
         )
 
     return factory

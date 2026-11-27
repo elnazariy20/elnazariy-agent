@@ -126,3 +126,17 @@ describe("usage", () => {
     expect(chatReducer(s, { type: "reset" }).usage).toBeNull();
   });
 });
+
+describe("jarayon qatori", () => {
+  it("asbob va harness bosqichini koʻrsatadi, tugagach tozalaydi", () => {
+    let s = chatReducer(initialChat, { type: "user_echo", text: "x.py yoz" });
+    expect(s.phase).toBe("Oʻylayapti");
+    s = chatReducer(s, { type: "tool_start", id: "1", name: "write_file", args: { path: "x.py" } });
+    expect(s.phase).toBe("Yozyapti: write_file — x.py");
+    expect(s.steps).toBe(1);
+    s = chatReducer(s, { type: "step", text: "Tekshiruv: kod hali ishga tushirilmagan" });
+    expect(s.phase).toContain("Tekshiruv");
+    s = chatReducer(s, { type: "done", text: "Tayyor" });
+    expect(s.phase).toBe("");
+  });
+});

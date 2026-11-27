@@ -101,25 +101,25 @@ async def test_claimed_fix_without_any_change_is_challenged(settings, ws, regist
     # eval: model "tuzatdim" dedi, lekin edit_file chaqirmadi — bajarilmagan ishni bajarilgan deb aytdi
     llm = FakeLLM([
         say("Bagni topdim va tuzatdim."),
-        call_tool("write_file", {"path": "a.py", "content": "print('tuzatildi')\n"}),
-        say("Endi haqiqatan tuzatdim: a.py yangilandi."),
+        call_tool("write_file", {"path": "yangi.txt", "content": "tuzatildi\n"}),
+        say("Endi haqiqatan tuzatdim: yangi.txt yaratildi."),
     ])
     settings.auto_approve = True
     agent = make_agent(settings, ws, llm, registry)
-    events = await run(agent, "a.py dagi bagni tuzat")
+    events = await run(agent, "yangi.txt dagi bagni tuzat")
     nudge = llm.requests[1][0][-1]["content"]
     assert nudge.startswith("Sen") and "oʻzgartirmading" in nudge
-    assert (ws / "a.py").read_text(encoding="utf-8") == "print('tuzatildi')\n"
+    assert (ws / "yangi.txt").read_text(encoding="utf-8") == "tuzatildi\n"
     assert events[-1].text.startswith("Endi haqiqatan")
     assert "Bagni topdim va tuzatdim." not in [m.get("content") for m in agent.history]
 
 
 async def test_claim_after_real_change_is_not_challenged(settings, ws, registry):
     settings.auto_approve = True
-    llm = FakeLLM([call_tool("write_file", {"path": "b.py", "content": "x"}), say("b.py ni yaratdim.")])
+    llm = FakeLLM([call_tool("write_file", {"path": "b.txt", "content": "x"}), say("b.txt ni yaratdim.")])
     agent = make_agent(settings, ws, llm, registry)
-    events = await run(agent, "b.py yarat")
-    assert len(llm.requests) == 2 and events[-1].text == "b.py ni yaratdim."
+    events = await run(agent, "b.txt yarat")
+    assert len(llm.requests) == 2 and events[-1].text == "b.txt ni yaratdim."
 
 
 async def test_language_retry_only_once(settings, ws, registry):

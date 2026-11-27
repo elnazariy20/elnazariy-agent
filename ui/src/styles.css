@@ -277,3 +277,14 @@ button.speak { color: var(--muted); }
 .palette .ph { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .palette .pl + .pg { margin-left: auto; }
 .palette .pg { font-size: 11px; color: var(--muted); flex-shrink: 0; }
+
+/* Jarayon qatori: agent hozir qaysi bosqichda */
+#phase-bar { max-width: 860px; width: calc(100% - 48px); margin: 0 auto 6px; padding: 6px 12px; display: flex;
+  align-items: center; gap: 10px; font-size: 13px; color: var(--muted); border: 1px solid var(--border);
+  border-radius: 10px; background: var(--panel); }
+#phase-bar .t { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+#phase-bar .n { font-variant-numeric: tabular-nums; opacity: .8; }
+#phase-bar .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--accent); border-right-color: transparent;
+  animation: phase-spin .8s linear infinite; flex: none; }
+@keyframes phase-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #phase-bar .spin { animation: none; } }

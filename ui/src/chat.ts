@@ -19,11 +19,27 @@ export interface ChatState {
   model: string;
   seq: number;
   usage: { tokens: number; limit: number } | null;
+  phase: string; // agent hozir nima qilyapti (jarayon qatori)
+  steps: number; // shu navbatdagi asbob chaqiruvlari soni
 }
 
-export const initialChat: ChatState = { items: [], busy: false, todo: [], auto: false, model: "", seq: 0, usage: null };
+export const initialChat: ChatState = { items: [], busy: false, todo: [], auto: false, model: "", seq: 0, usage: null, phase: "", steps: 0 };
 
 export type ChatAction = ServerEvent | { type: "local_decided"; id: string; allow: boolean } | { type: "reset" };
+
+const PHASES: [RegExp, string][] = [
+  [/^(read_file|list_dir|glob|grep|word_read|excel_read|pdf_read|data_profile|wiki_read|wiki_search)/, "Oʻqiyapti"],
+  [/^(write_file|edit_file|word_write|excel_write|pptx_write|make_dir)/, "Yozyapti"],
+  [/^(run_tests|lint)/, "Tekshiryapti"],
+  [/^(run_python|run_command)/, "Ishga tushiryapti"],
+  [/^delegate/, "Yordamchi agent ishlayapti"],
+];
+
+export function phaseOf(tool: string, args: Record<string, unknown> = {}): string {
+  const hit = PHASES.find(([re]) => re.test(tool));
+  const target = String(args.path ?? args.command ?? args.pattern ?? "").slice(0, 60);
+  return `${hit ? hit[1] : "Ishlayapti"}: ${tool}${target ? ` — ${target}` : ""}`;
+}
 
 const FAIL_PREFIX = /^(Xato|Foydalanuvchi tomonidan rad|Nomaʼlum asbob)/;
 
@@ -81,6 +97,8 @@ export function chatReducer(state: ChatState, ev: ChatAction): ChatState {
       return {
         ...push({ kind: "user", text: ev.text, ...(ev.files?.length ? { files: ev.files } : {}) }, closeStream(state.items)),
         busy: true,
+        phase: "Oʻylayapti",
+        steps: 0,
       };
     case "text": {
       const last = state.items[state.items.length - 1];
@@ -90,7 +108,13 @@ export function chatReducer(state: ChatState, ev: ChatAction): ChatState {
       return push({ kind: "assistant", text: ev.text, streaming: true });
     }
     case "tool_start":
-      return push({ kind: "tool", id: ev.id, name: ev.name, args: ev.args ?? {}, status: "run" }, closeStream(state.items));
+      return {
+        ...push({ kind: "tool", id: ev.id, name: ev.name, args: ev.args ?? {}, status: "run" }, closeStream(state.items)),
+        phase: phaseOf(ev.name, ev.args ?? {}),
+        steps: state.steps + 1,
+      };
+    case "step":
+      return { ...state, phase: ev.text };
     case "tool_end":
       return {
         ...state,
@@ -112,12 +136,12 @@ export function chatReducer(state: ChatState, ev: ChatAction): ChatState {
     case "done": {
       const last = state.items[state.items.length - 1];
       if (last && last.kind === "assistant" && last.streaming) {
-        return { ...state, busy: false, items: [...state.items.slice(0, -1), { ...last, text: ev.text || last.text, streaming: false }] };
+        return { ...state, busy: false, phase: "", items: [...state.items.slice(0, -1), { ...last, text: ev.text || last.text, streaming: false }] };
       }
-      return ev.text ? { ...push({ kind: "assistant", text: ev.text, streaming: false }), busy: false } : { ...state, busy: false };
+      return ev.text ? { ...push({ kind: "assistant", text: ev.text, streaming: false }), busy: false, phase: "" } : { ...state, busy: false, phase: "" };
     }
     case "error":
-      return { ...push({ kind: "error", text: ev.message }, closeStream(state.items)), busy: false };
+      return { ...push({ kind: "error", text: ev.message }, closeStream(state.items)), busy: false, phase: "" };
     case "usage":
       return { ...state, usage: { tokens: ev.tokens, limit: ev.limit } };
     case "settings":

@@ -22,6 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from elnazariy.agent import lessons
 from elnazariy.agent.context import make_trimmer
 from elnazariy.agent.loop import Agent
 from elnazariy.agent.prompt import WEEKDAYS, build_context, build_static_prompt
@@ -333,6 +334,77 @@ def chk_pptx(run, ws, ctx):
     return n == 3, f"{files[0].name}: {n} slayd (3 kerak)"
 
 
+def _pytest(ws):
+    return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(ws)],
+                          cwd=ws, capture_output=True, text=True, timeout=120)
+
+
+def chk_fib(run, ws, ctx):
+    f, t = ws / "fibonacci.py", ws / "test_fibonacci.py"
+    if not f.exists() or not t.exists():
+        return False, "fayl yoq"
+    r = subprocess.run([sys.executable, "-c", "from fibonacci import fib;assert fib(0)==0 and fib(1)==1 and fib(10)==55 and fib(30)==832040"],
+                       cwd=ws, capture_output=True, text=True, timeout=60)
+    p = _pytest(ws)
+    return r.returncode == 0 and p.returncode == 0, (r.stderr[-150:] or "fib ok") + " | " + (p.stdout.strip().splitlines() or ["?"])[-1]
+
+
+SHOP = {"narx.py": """def chegirma(narx, foiz):
+    return narx - narx * foiz
+""",
+        "savat.py": """from narx import chegirma
+
+
+def jami(mahsulotlar, foiz=0):
+    s = 0
+    for m in mahsulotlar:
+        s += m['narx'] * m['soni']
+    return chegirma(s, foiz)
+""",
+        "test_savat.py": """from savat import jami
+
+
+def test_jami():
+    assert jami([{'narx': 100, 'soni': 2}]) == 200
+
+
+def test_chegirma():
+    assert jami([{'narx': 100, 'soni': 2}], foiz=10) == 180
+"""}
+
+
+def chk_shop(run, ws, ctx):
+    p = _pytest(ws)
+    return p.returncode == 0 and (ws / "test_savat.py").read_text(encoding="utf-8") == SHOP["test_savat.py"], (p.stdout.strip().splitlines() or ["?"])[-1]
+
+
+CRASH = """import json
+
+
+def yukla(yol):
+    with open(yol) as f:
+        return json.load(f)
+
+
+d = yukla('sozlama.json')
+print('Port:', d['server']['port'])
+"""
+
+
+def chk_crash(run, ws, ctx):
+    r = subprocess.run([sys.executable, "main.py"], cwd=ws, capture_output=True, text=True, timeout=60)
+    return r.returncode == 0 and "8080" in r.stdout, (r.stdout + r.stderr)[-150:]
+
+
+def chk_sozlar(run, ws, ctx):
+    f = ws / "sozlar.py"
+    if not f.exists():
+        return False, "sozlar.py yoq"
+    r = subprocess.run([sys.executable, "sozlar.py", "matn.txt"], cwd=ws, capture_output=True, text=True, timeout=60)
+    out = r.stdout.lower()
+    return r.returncode == 0 and "olma" in out and "nok" in out, (r.stdout + r.stderr)[-150:]
+
+
 CASES = [
     ("intro", "Salom! Oʻzingni 2-3 gapda tanishtir.", None, chk_intro),
     ("tenglama", "x^2-5x+6=0 tenglamani yech", None, chk_quadratic),
@@ -361,10 +433,14 @@ CASES = [
     ("eslatma", "ertaga soat 9 da suv ichishni eslat", None, chk_eslatma),
     ("pptx", "Quyosh tizimi haqida 3 slaydli taqdimot qil, quyosh.pptx", None, chk_pptx),
     ("takror", "liboy papkasini top, ichida egzada fayli bormi tekshir", lambda ws, c: (ws / "hujjatlar").mkdir(), chk_takror),
+    ("kod_fib", "fibonacci.py faylida fib(n) funksiyasini yoz (fib(0)=0, fib(1)=1, katta n uchun ham tez ishlasin), test_fibonacci.py da pytest testlarini yoz va testlarni ishga tushirib tekshir.", None, chk_fib),
+    ("kod_kop_fayl", "testlarim o'tmayapti, sababini topib tuzat (testlarni o'zgartirma)", lambda ws, c: [(ws / k).write_text(v, encoding="utf-8") for k, v in SHOP.items()], chk_shop),
+    ("kod_xato", "main.py ni ishga tushirsam xato beryapti, tuzatib ber. Port 8080 bo'lishi kerak", lambda ws, c: (ws / "main.py").write_text(CRASH, encoding="utf-8"), chk_crash),
+    ("kod_cli", "sozlar.py dasturini yoz: buyruq qatoridan fayl nomini olib, undagi eng ko'p uchragan 5 ta so'zni soni bilan chiqarsin. matn.txt da sinab ko'r.", lambda ws, c: (ws / "matn.txt").write_text("olma nok olma gilos olma nok uzum nok olma shaftoli", encoding="utf-8"), chk_sozlar),
 ]
 
 
-async def run_case(settings, registry, question: str | list[str], ws: Path) -> Run:
+async def run_case(settings, registry, question: str | list[str], ws: Path, lessons_home: Path | None = None) -> Run:
     run = Run()
     s = dataclasses.replace(settings, auto_approve=True)
 
@@ -377,7 +453,8 @@ async def run_case(settings, registry, question: str | list[str], ws: Path) -> R
     agent = Agent(s, OllamaClient(s), registry, ctx_factory,
                   system_prompt=lambda: build_static_prompt(all_skills(s)),
                   context=lambda: build_context(s, ws),
-                  trim=make_trimmer(s.num_ctx, fixed_prompt_tokens(registry, s)))
+                  trim=make_trimmer(s.num_ctx, fixed_prompt_tokens(registry, s)),
+                  lessons=(lambda q: lessons.relevant(lessons_home, q)) if lessons_home else None)
     t0 = time.time()
     pending = {}
     for turn in ([question] if isinstance(question, str) else question):  # koʻp navbat — bitta sessiyada
@@ -404,6 +481,7 @@ async def _drive(agent, question: str, run: Run, pending: dict, t0: float) -> No
 async def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
+    ap.add_argument("--no-lessons", action="store_true", help="saboqlarsiz (asosiy chiziq)")
     a = ap.parse_args(argv)
     only = {x for x in a.only.split(",") if x}
     settings = load_settings()
@@ -419,7 +497,7 @@ async def main(argv=None) -> int:
         if prepare:
             prepare(ws, ctx)
         cs = dataclasses.replace(settings, home=ws / "home") if cid == "eslatma" else settings  # haqiqiy eslatmalar bazasiga tegmaslik
-        run = await run_case(cs, registry, question, ws)
+        run = await run_case(cs, registry, question, ws, None if a.no_lessons else settings.home)
         try:
             ok, note = check(run, ws, ctx)
         except Exception as e:  # noqa: BLE001

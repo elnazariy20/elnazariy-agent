@@ -44,7 +44,7 @@ Ruxsat soʻralganda: 1 — ha, 2 — shu suhbatda doim, 3 — yoʻq; ↑↓ Ente
 
 MARK = {"kutilmoqda": "☐", "bajarilmoqda": "◐", "bajarildi": "☑"}
 COMMANDS = ["/yordam", "/yangi", "/avto", "/model", "/skill", "/xotira", "/papka", "/chiqish"]
-_STOP_SPIN = {"text", "tool_start", "approval", "todo", "done", "error", "settings"}
+_STOP_SPIN = {"text", "tool_start", "approval", "todo", "step", "done", "error", "settings"}
 _WRITES = re.compile(r"write|edit|append|create|save|export|pptx|pdf", re.IGNORECASE)
 
 
@@ -422,6 +422,10 @@ class Renderer:
             self.spin_start()  # model keyingi qadamni o'ylayapti
         elif t == "usage":
             self.tokens, self.limit = int(e.get("tokens", 0)), int(e.get("limit", 0))
+        elif t == "step":
+            self._flush(self.buf or None)
+            self.c.print(Text(f"⏺ {e.get('text', '')}", style="yellow dim"))
+            self.spin_start()
         elif t == "todo":
             self._flush(self.buf or None)
             body = "\n".join(f"{MARK.get(i['status'], '•')} {i['text']}" for i in e.get("items", []))

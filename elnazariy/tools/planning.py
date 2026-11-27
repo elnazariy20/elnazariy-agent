@@ -58,6 +58,7 @@ async def delegate(ctx, task: str, tools: list[str] | None = None) -> ToolResult
         context=parent.context,
         inherit_turn_id=True,
     )
+    sub.seen_files = parent.seen_files  # oʻqilgan fayllar umumiy (read-before-write)
     used = 0
     async for event in sub.run(task):
         if isinstance(event, (ToolStart, ToolEnd)):

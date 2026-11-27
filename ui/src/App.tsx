@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, desktop, joinPath, uploadFile, wsUrl } from "./api";
 import { chatReducer, initialChat } from "./chat";
-import { ChatView, TodoPanel } from "./components/ChatView";
+import { ChatView, PhaseBar, TodoPanel } from "./components/ChatView";
 import { type Attachment, Composer } from "./components/Composer";
 import { ContextGauge } from "./components/ContextGauge";
 import { Dialog, type DialogRequest } from "./components/Dialog";
@@ -346,6 +346,7 @@ export function App() {
           </section>
         )}
 
+        <PhaseBar busy={chat.busy} phase={chat.phase} steps={chat.steps} />
         <TodoPanel todo={chat.todo} />
         <Composer
           busy={chat.busy}
