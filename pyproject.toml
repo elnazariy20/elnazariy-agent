@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "elnazariy"
+version = "0.1.0"
+description = "Elnazariy — shaxsiy oflayn AI agent (Ollama)"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.27",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "websockets>=12",
+    "pywebview>=5",
+    "rich>=13",
+    "prompt_toolkit>=3.0.40",
+    "sympy>=1.12",
+    "numpy>=1.26",
+    "pandas>=2.2",
+    "duckdb>=1.0",
+    "openpyxl>=3.1",
+    "python-docx>=1.1",
+    "pypdf>=4",
+    "pypdfium2>=4",
+    "matplotlib>=3.8",
+    "ruff>=0.4",
+    "bandit>=1.7",
+    "pip-audit>=2.7",
+    "psutil>=5.9",
+    "libzim>=3.4",
+    "python-pptx>=1.0",
+    "reportlab>=4.0",
+    "mcp>=1.9,<2",  # 2.x da API o'zgargan (FastMCP -> MCPServer); 1.x barqaror
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "respx>=0.21"]
+# Ovoz (mikrofon + ovozli javob). torch CPU varianti: --index-url https://download.pytorch.org/whl/cpu
+voice = ["faster-whisper>=1.1", "sounddevice>=0.5", "torch>=2.4", "nvidia-cublas-cu12", "nvidia-cudnn-cu12>=9,<10"]
+
+[project.scripts]
+elnazariy = "elnazariy.launcher:main"
+
+[tool.setuptools.packages.find]
+include = ["elnazariy*"]
+
+[tool.setuptools.package-data]
+elnazariy = ["server/static/**/*", "skills_builtin/**/*", "assets/*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

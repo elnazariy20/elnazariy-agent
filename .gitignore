@@ -8,3 +8,6 @@ build/
 dist/
 # foydalanuvchining alohida papkasi, loyihaga tegishli emas
 DentAI_Portfolio/
+ui/node_modules/
+# ovoz: model o'girish vositalari (torch+transformers), modellar git'ga kirmaydi
+.voice-tools/
