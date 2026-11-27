@@ -100,10 +100,8 @@ def render_diff(old: str, new: str, limit: int = 20) -> Text:
 
 
 def toolbar_fragments(auto: bool, tokens: int, limit: int) -> list[tuple[str, str]]:
-    pct = round(100 * tokens / limit) if limit else 0
-    style = "ansired" if pct >= 95 else "ansiyellow" if pct >= 80 else ""
-    return [("", f"  avto: {'yoqilgan' if auto else 'oʻchiq'} (Shift+Tab) · "),
-            (style, f"kontekst {pct}%"), ("", " · /yordam")]
+    # kontekst foizi olib tashlandi (2026-11-27, foydalanuvchi: keraksiz) — tarix avtomatik qisqartiriladi
+    return [("", f"  avto: {'yoqilgan' if auto else 'oʻchiq'} (Shift+Tab) · /yordam")]
 
 
 def toolbar_text(auto: bool, tokens: int, limit: int) -> str:

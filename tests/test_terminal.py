@@ -123,7 +123,7 @@ def test_toolbar_shows_model_folder_and_auto():
     from elnazariy.client.terminal import toolbar_text
 
     t = toolbar_text(False, 0, 1000)
-    assert "avto: oʻchiq" in t and "/yordam" in t and "kontekst 0%" in t
+    assert "avto: oʻchiq" in t and "/yordam" in t and "kontekst" not in t
     assert "avto: yoqilgan" in toolbar_text(True, 0, 1000)
 
 
@@ -289,14 +289,9 @@ def test_toolbar_context_percent():
     def joined(a, t, lim):
         return "".join(s for _, s in toolbar_fragments(a, t, lim))
 
-    assert "avto: oʻchiq (Shift+Tab) · kontekst 50% · /yordam" in joined(False, 500, 1000)
+    assert joined(False, 500, 1000) == "  avto: oʻchiq (Shift+Tab) · /yordam"
     assert "avto: yoqilgan" in joined(True, 0, 1000)
-
-    def style(t):
-        return next(st for st, s in toolbar_fragments(False, t, 1000) if "kontekst" in s)
-
-    assert "yellow" not in style(790) and "red" not in style(790)
-    assert "yellow" in style(800) and "red" in style(950)
+    assert "%" not in joined(False, 990, 1000)
 
 
 def test_usage_event_updates_renderer():

@@ -3,7 +3,6 @@ import { api, desktop, joinPath, uploadFile, wsUrl } from "./api";
 import { chatReducer, initialChat } from "./chat";
 import { ChatView, PhaseBar, TodoPanel } from "./components/ChatView";
 import { type Attachment, Composer } from "./components/Composer";
-import { ContextGauge } from "./components/ContextGauge";
 import { Dialog, type DialogRequest } from "./components/Dialog";
 import { Palette, type PaletteItem } from "./components/Palette";
 import { Preview } from "./components/Preview";
@@ -305,7 +304,6 @@ export function App() {
             {current ? <><Icon name="folder" size={14} /> {current.workspace}</> : "—"}
           </button>
           <span className="spacer" />
-          <ContextGauge usage={chat.usage} />
           <span className="pill"><Icon name="cpu" size={13} /> {chat.model || "model"}</span>
           <button className="ghost iconbtn" onClick={() => setTheme(nextTheme(theme))} title={`Mavzu: ${themeLabel(theme)} (almashtirish)`}>
             <Icon name={theme === "dark" ? "moon" : theme === "light" ? "sun" : "monitor"} size={15} />
