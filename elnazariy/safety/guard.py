@@ -1641,6 +1641,9 @@ def _pytest_basedir(f: Path) -> Path:
     return d
 
 
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # fon serverda git/python konsol oynasi ochmasin
+
+
 def _git_exe() -> str | None:
     return shutil.which("git")
 
@@ -1654,7 +1657,8 @@ def _git_config_list(cfg: Path) -> list[tuple[str, str]] | None:
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     try:
         r = subprocess.run([exe, "config", "--file", str(cfg), "--list", "--null"], capture_output=True,
-                           stdin=subprocess.DEVNULL, timeout=5, env=env, cwd=tempfile.gettempdir(), check=False)
+                           stdin=subprocess.DEVNULL, timeout=5, env=env, cwd=tempfile.gettempdir(), check=False,
+                           creationflags=_NO_WINDOW)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     if r.returncode != 0:
@@ -1760,7 +1764,7 @@ def _verify_pycs(pairs: list[tuple[Path, Path]]) -> list[tuple[Path, Path]]:
     try:
         r = subprocess.run([sys.executable, "-I", "-c", _PYC_VERIFY], input=json.dumps([[str(a), str(b)]
                            for a, b in uniq]).encode(), capture_output=True, timeout=20, cwd=tempfile.gettempdir(),
-                           check=False)
+                           check=False, creationflags=_NO_WINDOW)
         flags = json.loads(r.stdout.decode() or "null")
     except (OSError, subprocess.SubprocessError, ValueError):
         flags = None

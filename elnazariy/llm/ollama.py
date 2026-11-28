@@ -224,7 +224,9 @@ def _start_ollama_server() -> bool:
     exe = shutil.which("ollama")
     if not exe:
         return False
-    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    # DETACHED_PROCESS EMAS: konsolsiz `ollama serve` har model yuklaganda llama-server.exe uchun YANGI
+    # ko'rinadigan terminal oynasi ochilardi. CREATE_NO_WINDOW — yashirin konsol, bolalar uni meros oladi.
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     subprocess.Popen(
         [exe, "serve"],
         stdin=subprocess.DEVNULL,
