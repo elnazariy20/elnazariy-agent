@@ -358,6 +358,11 @@ def edit_file(ctx, path: str, old: str, new: str, replace_all: bool = False) -> 
     return ToolResult(True, f"Tahrirlandi: {name} ({count} joy){note}", files=[name])
 
 
+_FILE_EXT = {".py", ".txt", ".md", ".json", ".csv", ".xlsx", ".xls", ".docx", ".doc", ".pptx", ".pdf", ".js",
+             ".ts", ".html", ".css", ".yaml", ".yml", ".toml", ".ini", ".bat", ".ps1", ".sh", ".log", ".xml",
+             ".sql", ".cfg", ".png", ".jpg", ".jpeg", ".zip", ".exe", ".cmd"}
+
+
 @tool(
     "make_dir",
     "Yangi papka yaratadi (ichma-ich papkalar bilan).",
@@ -368,6 +373,9 @@ def make_dir(ctx, path: str) -> ToolResult:
     p = resolve_path(path, ctx.workspace, write=True)
     if p.exists() and not p.is_dir():
         return ToolResult(False, f"Bu nomda fayl bor: {path}")
+    if not p.exists() and p.suffix.lower() in _FILE_EXT:
+        return ToolResult(False, f"«{p.name}» fayl nomiga oʻxshaydi — papka emas. "
+                                 "Fayl yaratish uchun write_file ishlat.")
     existed = p.is_dir()
     p.mkdir(parents=True, exist_ok=True)
     name = rel(p, ctx.workspace)

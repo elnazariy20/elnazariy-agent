@@ -94,6 +94,8 @@ _CREATE = {"och": "yarat", "ochib": "yaratib", "ochip": "yaratib", "ochgin": "ya
 
 
 _DESKTOP = re.compile(r"\bish\s*stol", re.IGNORECASE)
+_MOVE = re.compile(r"\bk[oō]?[ʻʼ'‘’`´]?chir", re.IGNORECASE)
+_COPY = re.compile(r"nusxa", re.IGNORECASE)
 _NAMED = re.compile(r"«?([^\s«»\"',.]+)»?\s+(?:degan|nomli)\b", re.IGNORECASE)
 
 
@@ -109,6 +111,9 @@ def annotate(text: str) -> str:
     if _DESKTOP.search(text):
         hints.append(f"Ish stoli yoʻli: {desktop_dir()} — yaratiladigan narsa aynan shu papka ichida boʻlsin "
                      "(toʻliq yoʻl bilan)")
+    if _MOVE.search(text) and not _COPY.search(text):
+        hints.append("Fayllarni KOʻCHIRISH kerak (Move-Item), nusxa emas: asl joyida qolmasin; "
+                     "oxirida asl joyda qolmaganini tekshir")
     names = [n for n in _NAMED.findall(fixed or text) if n.lower() not in ("shu", "bu", "u")]
     if names:
         hints.append("Nom harfma-harf aynan shunday boʻlsin: " + ", ".join(f"«{n}»" for n in names))
