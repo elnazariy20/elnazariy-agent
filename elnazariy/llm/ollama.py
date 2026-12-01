@@ -81,8 +81,12 @@ def prepare_messages(messages: list[dict]) -> list[dict]:
     return out
 
 
+class OllamaNotRunning(OllamaUnavailable):
+    """Ollama'ga umuman ulanib bo'lmadi (jarayon yopilgan) — qayta yoqish mumkin."""
+
+
 def _not_running(settings: Settings) -> OllamaUnavailable:
-    return OllamaUnavailable(
+    return OllamaNotRunning(
         f"Ollama ishlamayapti ({settings.ollama_url}). "
         "Ollama ilovasini oching yoki PowerShell'da `ollama serve` buyrugʻini bering."
     )
@@ -137,12 +141,23 @@ class OllamaClient:
 
     async def chat(self, messages: list[dict], tools: list[dict]) -> AsyncIterator[ChatChunk]:
         try:
-            async for chunk in self._chat_once(messages, tools):
+            async for chunk in self._chat_revive(messages, tools):
                 yield chunk
         except OllamaUnavailable as e:
             if self.gpu_fallback or "memory" not in str(e).lower():
                 raise
             self.gpu_fallback = True
+            async for chunk in self._chat_once(messages, tools):
+                yield chunk
+
+    async def _chat_revive(self, messages: list[dict], tools: list[dict]) -> AsyncIterator[ChatChunk]:
+        # Server uzoq ishlaydi, Ollama esa yo'l-yo'lakay yopilib qolishi mumkin (RAM kam, ilova
+        # yopildi). Ulanish umuman bo'lmasa — Ollama'ni o'zimiz qayta yoqib, bir marta qayta urinamiz.
+        try:
+            async for chunk in self._chat_once(messages, tools):
+                yield chunk
+        except OllamaNotRunning:
+            await ensure_ollama(self.settings, wait_seconds=30.0)
             async for chunk in self._chat_once(messages, tools):
                 yield chunk
 
@@ -202,6 +217,13 @@ class OllamaClient:
             return False
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
+        try:
+            return await self._embed_once(texts)
+        except OllamaNotRunning:
+            await ensure_ollama(self.settings, wait_seconds=30.0)
+            return await self._embed_once(texts)
+
+    async def _embed_once(self, texts: list[str]) -> list[list[float]]:
         s = self.settings
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as http:

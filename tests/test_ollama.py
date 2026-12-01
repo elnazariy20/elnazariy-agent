@@ -95,7 +95,11 @@ async def test_string_arguments_are_parsed(settings):
 
 
 @respx.mock
-async def test_unavailable_message_is_uzbek(settings):
+async def test_unavailable_message_is_uzbek(settings, monkeypatch):
+    from elnazariy.llm import ollama as mod
+
+    monkeypatch.setattr(mod, "_start_ollama_server", lambda: False)
+    respx.get(f"{settings.ollama_url}/api/version").mock(side_effect=httpx.ConnectError("x"))
     respx.post(f"{settings.ollama_url}/api/chat").mock(side_effect=httpx.ConnectError("x"))
     with pytest.raises(OllamaUnavailable, match="Ollama ishlamayapti"):
         await collect(OllamaClient(settings))
@@ -165,3 +169,48 @@ async def test_ensure_ollama_starts_server_then_fails_cleanly(settings, monkeypa
     with pytest.raises(OllamaUnavailable, match="Ollama ishlamayapti"):
         await mod.ensure_ollama(settings, wait_seconds=0.2)
     assert started == [1]
+
+
+@respx.mock
+async def test_chat_restarts_ollama_if_it_died(settings, monkeypatch):
+    """Server ishlab turganda Ollama yopilsa — o'zi qayta yoqib, xabarni yana yuboradi."""
+    from elnazariy.llm import ollama as mod
+
+    started = []
+    up = {"v": False}
+    monkeypatch.setattr(mod, "_start_ollama_server", lambda: started.append(1) or up.update(v=True) or True)
+
+    def version(request):
+        return httpx.Response(200, json={"version": "x"}) if up["v"] else (_ for _ in ()).throw(httpx.ConnectError("x"))
+
+    respx.get(f"{settings.ollama_url}/api/version").mock(side_effect=version)
+    calls = []
+
+    def chat(request):
+        calls.append(1)
+        if not up["v"]:
+            raise httpx.ConnectError("x")  # Ollama yopilgan
+        return httpx.Response(200, text=ndjson({"message": {"content": "salom"}, "done": True}))
+
+    respx.post(f"{settings.ollama_url}/api/chat").mock(side_effect=chat)
+    chunks = await collect(OllamaClient(settings))
+    assert "".join(c.text for c in chunks) == "salom"
+    assert started == [1] and len(calls) == 2
+
+
+@respx.mock
+async def test_embed_restarts_ollama_if_it_died(settings, monkeypatch):
+    from elnazariy.llm import ollama as mod
+
+    monkeypatch.setattr(mod, "_start_ollama_server", lambda: True)
+    respx.get(f"{settings.ollama_url}/api/version").respond(json={"version": "x"})
+    n = []
+
+    def emb(request):
+        n.append(1)
+        if len(n) == 1:
+            raise httpx.ConnectError("x")
+        return httpx.Response(200, json={"embeddings": [[0.1]]})
+
+    respx.post(f"{settings.ollama_url}/api/embed").mock(side_effect=emb)
+    assert await OllamaClient(settings).embed(["a"]) == [[0.1]]
