@@ -577,6 +577,15 @@ async def run_terminal(base: str, session_id: str, home: Path) -> None:
             send_avto(ws_ref[0])
 
     inp = _Input(home, renderer, toggle_auto)
+    try:
+        from elnazariy.config import load_settings
+
+        ui = load_settings()
+    except Exception:  # noqa: BLE001 — buzuq config bannerni to'xtatmasin
+        from elnazariy.config import Settings
+
+        ui = Settings()
+    first_connect = True  # banner va tovush faqat birinchi ulanishda
 
     while True:  # har aylanish — bitta suhbat (/yangi yangisiga o'tkazadi)
         control: asyncio.Queue[dict] = asyncio.Queue()
@@ -590,9 +599,20 @@ async def run_terminal(base: str, session_id: str, home: Path) -> None:
             renderer.model, renderer.workspace = first.get("model", ""), sess["workspace"]
             renderer.auto = bool(first.get("auto_approve"))
             ws_ref[:] = [ws]
-            console.print(render_banner(__version__, first.get("model") or "", first.get("stt_model") or "",
-                                        sess["workspace"], renderer.g))
-            console.print(Text("  /yordam — buyruqlar · Esc — toʻxtatish · Ctrl+D — chiqish", style="dim"))
+            if first_connect and ui.banner:
+                from elnazariy.client.banner import print_banner
+
+                print_banner(console, __version__, first.get("model") or "", first.get("stt_model") or "",
+                             sess["workspace"], ascii_mode=renderer.g is ASCII_GLYPHS)
+            else:
+                console.print(render_banner(__version__, first.get("model") or "", first.get("stt_model") or "",
+                                            sess["workspace"], renderer.g))
+                console.print(Text("  /yordam — buyruqlar · Esc — toʻxtatish · Ctrl+D — chiqish", style="dim"))
+            if first_connect:
+                from elnazariy.client.sound import play_startup_sound
+
+                play_startup_sound(ui.startup_sound)
+            first_connect = False
             if first.get("messages"):
                 console.print(Text(f"(davom etilmoqda: {len(first['messages'])} ta oldingi xabar)", style="dim"))
 

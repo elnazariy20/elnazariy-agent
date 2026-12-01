@@ -28,6 +28,7 @@ dependencies = [
     "bandit>=1.7",
     "pip-audit>=2.7",
     "psutil>=5.9",
+    "pyfiglet>=1.0",
     "libzim>=3.4",
     "python-pptx>=1.0",
     "reportlab>=4.0",

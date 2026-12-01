@@ -20,6 +20,7 @@ class Settings:
     num_ctx: int = 16384
     # O'lchangan (RTX 2050 4 GB): num_gpu=99 → 100% GPU, ~31 tok/s; standart 50/50 → ~10 tok/s.
     num_gpu: int = 99
+    vram_mb: int = 4096
     # Model va uning prompt keshi xotirada qancha turadi (qayta yuklash ~3 s + kesh ~4 s)
     keep_alive: str = "2h"
     # Agent uchun aniqroq: temp 1.0 o'zbekchani buzadi va tool chaqirishni kamaytiradi.
@@ -41,6 +42,9 @@ class Settings:
     tts_speaker: str = "uzb_saida"
     # Oflayn Vikipediya (Kiwix ZIM) papkasi; boʻsh = oʻrnatilmagan
     wiki_dir: str = ""
+    # Terminal mijoz: Kali uslubidagi banner va ishga tushish tovushi
+    banner: bool = True
+    startup_sound: bool = True
 
 
 def voice_dir(settings: Settings) -> Path:
@@ -54,6 +58,8 @@ _ENV = {
     "ELNAZARIY_OLLAMA_URL": "ollama_url",
     "ELNAZARIY_PORT": "port",
     "ELNAZARIY_NUM_CTX": "num_ctx",
+    "ELNAZARIY_STARTUP_SOUND": "startup_sound",
+    "ELNAZARIY_BANNER": "banner",
 }
 
 
