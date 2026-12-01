@@ -5,6 +5,12 @@ import respx
 from elnazariy import __version__, launcher
 
 
+@pytest.fixture(autouse=True)
+def _no_real_port(monkeypatch):
+    # jonli server 8765 da ishlayotgan bo'lishi mumkin — testlar unga bog'liq bo'lmasin
+    monkeypatch.setattr(launcher, "_port_busy", lambda port: False)
+
+
 def test_version(capsys):
     assert launcher.main(["--version"]) == 0
     assert __version__ in capsys.readouterr().out
@@ -65,6 +71,7 @@ def test_stale_server_with_old_code_is_restarted(settings, monkeypatch):
     health.side_effect = [
         httpx.Response(200, json={"ok": True, "build": "eski"}),
         httpx.ConnectError("to'xtadi"),
+        httpx.ConnectError("qulf ichidagi qayta tekshiruv"),
         httpx.Response(200, json={"ok": True, "build": "yangi"}),
     ]
     shut = respx.post(f"http://127.0.0.1:{settings.port}/api/shutdown").respond(json={"ok": True})

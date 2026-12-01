@@ -360,6 +360,20 @@ def _tool_source(spec) -> str:
     return "plagin" if module.startswith("elnazariy_plugin_") else "ichki"
 
 
+_BENIGN_WINERRORS = (10053, 10054)
+
+
+def quiet_connection_reset(loop, context: dict) -> None:
+    """Brauzer/mijoz ulanishni uzganda Windows Proactor `_call_connection_lost` da ConnectionResetError
+    (WinError 10054/10053) tashlaydi — zararsiz shovqin. Boshqa istisnolar default handlerga uzatiladi."""
+    exc = context.get("exception")
+    if isinstance(exc, ConnectionError) and (
+        getattr(exc, "winerror", None) in _BENIGN_WINERRORS or isinstance(exc, ConnectionResetError)
+    ):
+        return
+    loop.default_exception_handler(context)
+
+
 def create_app(settings: Settings, store: SessionStore, agent_factory, registry=None, mcp=None,
                warmup=None, on_shutdown=None, voice=None, tts=None, toast=None, reminder_interval=15) -> FastAPI:
     """toast(title, body) -> bool: Windows bildirishnomasi yuboruvchi (None — yuborilmaydi; testlarda shunday)."""
@@ -368,6 +382,7 @@ def create_app(settings: Settings, store: SessionStore, agent_factory, registry=
 
     @asynccontextmanager
     async def lifespan(_app):
+        asyncio.get_running_loop().set_exception_handler(quiet_connection_reset)
         if mcp is not None:
             await mcp.start()  # MCP asboblari ro'yxatga tushgach isitamiz (asboblar sxemasi keshda bo'lsin)
         warm = asyncio.create_task(warmup()) if warmup is not None else None

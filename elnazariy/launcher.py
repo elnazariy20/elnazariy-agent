@@ -14,6 +14,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import codecs
+import contextlib
+import os
+import socket
 import subprocess
 import sys
 import time
@@ -61,8 +64,10 @@ def spawn_detached(args: list[str], log: Path | None = None, cwd: Path | None = 
     """Terminal yopilganda ham yashaydigan fon jarayoni."""
     out = open(log, "ab") if log else subprocess.DEVNULL
     base = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+    # Jurnal UTF-8 bo'lsin (aks holda cp1251/cp1252 da `buyrugʻini` kabi belgilar \u02bb bo'lib yoziladi)
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     kw = dict(stdin=subprocess.DEVNULL, stdout=out, stderr=out, close_fds=True,
-              cwd=str(cwd) if cwd else None)
+              cwd=str(cwd) if cwd else None, env=env)
     try:
         subprocess.Popen(args, creationflags=base | CREATE_BREAKAWAY_FROM_JOB, **kw)
     except OSError:  # job breakaway ruxsat etilmagan muhit
@@ -146,13 +151,54 @@ def ensure_server(settings: Settings, wait_seconds: float = 20.0, poll: float = 
         # yangilanishdan oldin yoqilgan server eski kod bilan ishlayapti — almashtiramiz
         stop_server(settings, poll=poll)
     settings.home.mkdir(parents=True, exist_ok=True)
-    spawn_detached(py_module("elnazariy.server"), log=settings.home / "server.log", cwd=settings.home)
+    # Poyga: ikki `elnazariy` ketma-ket ochilsa ikkalasi ham /health bo'sh deb ko'rib server yoqardi
+    # (ikkinchisi 10048 bind xatosi bilan yiqilardi). Spawn qulf bilan, qulf ichida qayta tekshiruv bilan.
     deadline = time.monotonic() + wait_seconds
-    while time.monotonic() < deadline:
-        time.sleep(poll)
-        if _healthy(settings):
-            return True
+    with _spawn_lock(settings.home / "server.spawn.lock") as owner:
+        if owner and not _healthy(settings) and not _port_busy(settings.port):
+            spawn_detached(py_module("elnazariy.server"), log=settings.home / "server.log", cwd=settings.home)
+        while time.monotonic() < deadline:
+            time.sleep(poll)
+            if _healthy(settings):
+                return True
     return False
+
+
+def _port_busy(port: int) -> bool:
+    """Port band (server hali /health javob bermasa ham — masalan endi yonayotgan bo'lsa)."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+            return True
+    except OSError:
+        return False
+
+
+@contextlib.contextmanager
+def _spawn_lock(path: Path, stale: float = 60.0):
+    """Yagona spawn qulfi (O_EXCL). owner=False — boshqa launcher hozir server yoqmoqda."""
+    owner = False
+    for _ in range(2):
+        try:
+            os.close(os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            owner = True
+            break
+        except FileExistsError:
+            try:
+                if time.time() - path.stat().st_mtime < stale:
+                    break
+                path.unlink()  # eskirgan qulf (launcher yiqilgan)
+            except OSError:
+                break
+        except OSError:
+            break
+    try:
+        yield owner
+    finally:
+        if owner:
+            try:
+                path.unlink()
+            except OSError:
+                pass
 
 
 def _new_session(base: str, workspace: Path, source: str) -> str:

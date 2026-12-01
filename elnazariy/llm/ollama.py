@@ -124,12 +124,33 @@ class OllamaClient:
         self.timeout = httpx.Timeout(timeout, connect=5.0)
         # VRAM yetmasa True bo'ladi va keyin Ollama o'zi qatlamlarni taqsimlaydi.
         self.gpu_fallback = False
+        self._size_cache: dict[str, float] = {}
 
-    def _options(self) -> dict:
+    async def _model_size_mb(self, model: str) -> float | None:
+        """Model fayl hajmi (MB), /api/tags dan; model nomi bo'yicha keshlanadi. Xatoda None (keshlanmaydi)."""
+        if model in self._size_cache:
+            return self._size_cache[model]
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as http:
+                r = await http.get(f"{self.settings.ollama_url}/api/tags")
+            if r.status_code != 200:
+                return None
+            for m in r.json().get("models", []):
+                if model in (m.get("name"), m.get("model")) and m.get("size"):
+                    self._size_cache[model] = m["size"] / (1024 * 1024)
+                    return self._size_cache[model]
+        except Exception:  # noqa: BLE001 — hajm bilib bo'lmasa avvalgi xatti-harakat
+            return None
+        return None
+
+    async def _options(self) -> dict:
         s = self.settings
         opts = {"num_ctx": s.num_ctx, "temperature": s.temperature, "top_p": s.top_p, "top_k": s.top_k}
         if not self.gpu_fallback:
-            opts["num_gpu"] = s.num_gpu
+            size = await self._model_size_mb(s.model)
+            # Model VRAM'ga sig'masa num_gpu majburlanmaydi — Ollama qatlamlarni o'zi taqsimlaydi.
+            if size is None or size <= s.vram_mb:
+                opts["num_gpu"] = s.num_gpu
         return opts
 
     def _error(self, message: str) -> OllamaUnavailable:
@@ -169,7 +190,7 @@ class OllamaClient:
             "stream": True,
             "think": s.think,
             "keep_alive": s.keep_alive,
-            "options": self._options(),
+            "options": await self._options(),
         }
         if tools:
             body["tools"] = tools
@@ -205,7 +226,7 @@ class OllamaClient:
         s = self.settings
         body = {
             "model": s.model, "messages": messages, "stream": False, "think": s.think, "keep_alive": s.keep_alive,
-            "options": {**self._options(), "num_predict": 1},
+            "options": {**await self._options(), "num_predict": 1},
         }
         if tools:
             body["tools"] = tools
