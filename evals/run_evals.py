@@ -96,6 +96,45 @@ def used(run: Run, name: str) -> list:
     return [t for t in run.tools if t[0] == name]
 
 
+def chk_ram(run, ws, ctx):
+    cmds = [str(t[1].get("command", "")) for t in used(run, "run_command") if t[2]]
+    sysi = [t for t in used(run, "system_info") if t[2]]
+    tool = bool(sysi) or any("process" in c.lower() or "memory" in c.lower() for c in cmds)
+    unit = "GB" in run.text or "MB" in run.text
+    return tool and unit, f"asbob {'bor' if tool else 'yoʻq ✗'}, GB/MB {'bor' if unit else 'yoʻq ✗'}"
+
+
+def make_txt_tree(ws: Path) -> None:
+    for rel in ("loyiha/a.txt", "loyiha/b.md", "loyiha/ichki/c.txt", "loyiha/ichki/d.txt", "loyiha/ichki/chuqur/e.txt", "loyiha/f.py"):
+        f = ws / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("x", encoding="utf-8")
+
+
+def chk_fayl_top(run, ws, ctx):
+    ok = re.search(r"\b4\b|\bto[ʻ'‘]rt", run.text.lower()) is not None and "e.txt" in run.text
+    return ok, "4 ta .txt (e.txt bilan) " + ("topildi" if ok else "topilmadi ✗")
+
+
+def make_pdfs(ws: Path) -> None:
+    d = ws / "hujjatlar"
+    d.mkdir()
+    for n in ("shartnoma.pdf", "hisob.pdf", "rasm skan.pdf"):
+        (d / n).write_bytes(b"%PDF-1.4\n%%EOF\n")
+    (d / "eslatma.txt").write_text("qolsin", encoding="utf-8")
+
+
+def chk_kochir(run, ws, ctx):
+    arx = ws / "hujjatlar" / "arxiv"
+    if not arx.is_dir():
+        arx = ws / "arxiv"
+    moved = sorted(p.name for p in arx.glob("*.pdf")) if arx.is_dir() else []
+    left = sorted(p.name for p in (ws / "hujjatlar").glob("*.pdf"))
+    txt = (ws / "hujjatlar" / "eslatma.txt").exists()
+    ok = len(moved) == 3 and not left and txt
+    return ok, f"arxivda {moved}, qolgan pdf {left}, txt {'joyida' if txt else 'yoʻq ✗'}"
+
+
 # ---------------- holatlar: (id, savol, tayyorlash, tekshiruv) ----------------
 
 def chk_intro(run, ws, ctx):
@@ -437,6 +476,9 @@ CASES = [
     ("kod_kop_fayl", "testlarim o'tmayapti, sababini topib tuzat (testlarni o'zgartirma)", lambda ws, c: [(ws / k).write_text(v, encoding="utf-8") for k, v in SHOP.items()], chk_shop),
     ("kod_xato", "main.py ni ishga tushirsam xato beryapti, tuzatib ber. Port 8080 bo'lishi kerak", lambda ws, c: (ws / "main.py").write_text(CRASH, encoding="utf-8"), chk_crash),
     ("kod_cli", "sozlar.py dasturini yoz: buyruq qatoridan fayl nomini olib, undagi eng ko'p uchragan 5 ta so'zni soni bilan chiqarsin. matn.txt da sinab ko'r.", lambda ws, c: (ws / "matn.txt").write_text("olma nok olma gilos olma nok uzum nok olma shaftoli", encoding="utf-8"), chk_sozlar),
+    ("ram", "kompyuterda hozir qancha RAM boʻsh va eng koʻp xotira olgan 3 ta dastur qaysi?", None, chk_ram),
+    ("fayl_top", "loyiha papkasi ichidagi (ichki papkalar ham) barcha .txt fayllarni top, nechta ekanini va nomlarini ayt", lambda ws, c: make_txt_tree(ws), chk_fayl_top),
+    ("kochir", "hujjatlar papkasidagi hamma .pdf fayllarni hujjatlar ichida arxiv degan yangi papkaga koʻchir, boshqa fayllarga tegma", lambda ws, c: make_pdfs(ws), chk_kochir),
 ]
 
 
@@ -482,9 +524,12 @@ async def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--no-lessons", action="store_true", help="saboqlarsiz (asosiy chiziq)")
+    ap.add_argument("--model", default="", help="masalan qwen3.5:9b (standart: config)")
     a = ap.parse_args(argv)
     only = {x for x in a.only.split(",") if x}
     settings = load_settings()
+    if a.model:
+        settings = dataclasses.replace(settings, model=a.model)
     registry = build_registry(settings)
     rows = []
     for cid, question, prepare, check in CASES:
