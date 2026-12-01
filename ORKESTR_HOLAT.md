@@ -19,7 +19,7 @@ Boshlangan: 2026-12-02. Davom ettirish: `C:\Users\VICTUS\.claude\scripts\elnazar
 | 3b | Eval: kompyuter boshqaruvi holatlari ram/fayl_top/kochir + --model (evals/run_evals.py, 33 holat); 4b = 28/33 | BAJARILDI | 83dde66 |
 | 5 | 'ko'chir'=Move izohi + make_dir fayl nomini rad etadi (4b eval kamchiliklari) | BAJARILDI | 5c1212a |
 | 6 | Yuklama qorovuli ~/.claude/scripts/yuklama-qorovul.ps1 (+Startup) | BAJARILDI | (repo tashqarisida) |
-| 4 | Eval: 4b va 9b to'liq (evals/run_evals.py, ELNAZARIY_MODEL) + hisobot evals/MODEL_SOLISHTIRISH.md | JARAYONDA: 4b tayyor (natija_2026-12-02_0228.md); 9b fonda (.orkestr/eval_9b.txt), qorovul eval davomida to'xtatilgan | |
+| 4 | Eval: 4b va 9b to'liq (evals/run_evals.py, ELNAZARIY_MODEL) + hisobot evals/MODEL_SOLISHTIRISH.md | QISMAN: 4b 28/33; 9b 6/6 dan keyin xotira tugadi (2 marta) | c0e7b3c |
 
 ## Qarorlar
 - 9b: 6.6 GB, VRAM 4 GB → 74% CPU, ~4.8 tok/s (4b ~31 tok/s). num_gpu=99 9b uchun yuborilmaydi.
