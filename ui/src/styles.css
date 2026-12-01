@@ -235,6 +235,12 @@ button.speak { color: var(--muted); }
 .msg.assistant .actions .act { font-size: 12px; padding: 2px 8px; color: var(--muted); opacity: 0; transition: opacity .12s; }
 .msg.assistant:hover .actions .act, .msg.assistant .actions .act:focus-visible { opacity: 1; }
 .msg.assistant .actions .act:hover { color: var(--text); }
+.msg.assistant .actions .act.fb.on { opacity: 1; color: var(--accent, var(--text)); }
+.msg.assistant .actions .act.fb.on.bad { color: var(--err); }
+.msg.assistant .actions .fb-note { display: flex; gap: 4px; align-items: center; flex: 1; min-width: 0; }
+.msg.assistant .actions .fb-note input { flex: 1; min-width: 0; font-size: 12px; padding: 3px 8px; }
+.msg.assistant .actions .fb-note .act { opacity: 1; }
+.msg.assistant .actions .fb-err { font-size: 12px; }
 
 /* ---------- diff ---------- */
 .diff { border-top: 1px solid var(--border); font: 12.5px/1.45 var(--mono); max-height: 420px; overflow: auto; }

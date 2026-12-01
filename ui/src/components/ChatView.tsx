@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { api } from "../api";
 import type { Item } from "../chat";
 import { toSafeHtml } from "../markdown";
 import type { TodoItem } from "../types";
@@ -101,6 +102,7 @@ interface Props {
   speaker?: Speaker;
   busy?: boolean;
   onRetry?: () => void;
+  sessionId?: string;
 }
 
 function SpeakButton({ k, text, sp }: { k: string; text: string; sp: Speaker }) {
@@ -127,7 +129,61 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-export function ChatView({ items, onDecide, onOpenFile, speaker, busy, onRetry }: Props) {
+export interface Rating { rating: number; comment: string }
+
+/** 👍/👎: baholangan javoblar serverda saqlanadi (keyinchalik eval va o'qitish uchun). */
+function FeedbackButtons({ sessionId, text, initial }: { sessionId: string; text: string; initial?: Rating }) {
+  const [rating, setRating] = useState(initial?.rating ?? 0);
+  const [asking, setAsking] = useState(false);
+  const [comment, setComment] = useState(initial?.comment ?? "");
+  const [err, setErr] = useState("");
+  useEffect(() => { setRating(initial?.rating ?? 0); setComment(initial?.comment ?? ""); }, [initial?.rating, initial?.comment]);
+
+  const save = async (r: number, c = "") => {
+    setErr("");
+    try {
+      await api(`/api/feedback/${sessionId}`, { method: "POST", body: { rating: r, text, comment: c } });
+      setRating(r);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+  const click = (r: number) => {
+    if (rating === r) { setAsking(false); void save(0); return; } // qayta bosish — bahoni olib tashlash
+    if (r < 0) setAsking(true);
+    void save(r, r < 0 ? comment : "");
+  };
+
+  return (
+    <>
+      <button className={`ghost act fb${rating > 0 ? " on" : ""}`} title="Yaxshi javob" aria-pressed={rating > 0}
+        onClick={() => click(1)}><Icon name="thumbsUp" size={14} /></button>
+      <button className={`ghost act fb${rating < 0 ? " on bad" : ""}`} title="Yomon javob" aria-pressed={rating < 0}
+        onClick={() => click(-1)}><Icon name="thumbsDown" size={14} /></button>
+      {asking && rating < 0 && (
+        <form className="fb-note" onSubmit={(e) => { e.preventDefault(); void save(-1, comment); setAsking(false); }}>
+          <input autoFocus value={comment} maxLength={2000} placeholder="Nima notoʻgʻri edi? (ixtiyoriy)"
+            onChange={(e) => setComment(e.target.value)} />
+          <button type="submit" className="ghost act">Yuborish</button>
+        </form>
+      )}
+      {err && <span className="muted fb-err">{err}</span>}
+    </>
+  );
+}
+
+export function ChatView({ items, onDecide, onOpenFile, speaker, busy, onRetry, sessionId }: Props) {
+  const [ratings, setRatings] = useState<Map<string, Rating>>(new Map());
+  useEffect(() => {
+    setRatings(new Map());
+    if (!sessionId) return;
+    let alive = true;
+    api<{ answer: string; rating: number; comment: string }[]>(`/api/feedback/${sessionId}`)
+      .then((rows) => { if (alive) setRatings(new Map(rows.map((r) => [r.answer.trim(), r]))); })
+      .catch(() => { /* baholar yuklanmasa ham suhbat ishlayveradi */ });
+    return () => { alive = false; };
+  }, [sessionId]);
+
   const lastAssistant = items.map((i) => i.kind).lastIndexOf("assistant");
   const ref = useRef<HTMLElement>(null);
   const stick = useRef(true);
@@ -174,6 +230,7 @@ export function ChatView({ items, onDecide, onOpenFile, speaker, busy, onRetry }
                     <div className="actions">
                       {speaker?.available && <SpeakButton k={String(it.key)} text={it.text} sp={speaker} />}
                       <CopyButton text={it.text} />
+                      {sessionId && <FeedbackButtons key={`${sessionId}:${it.key}`} sessionId={sessionId} text={it.text} initial={ratings.get(it.text.trim())} />}
                       {idx === lastAssistant && !busy && onRetry && (
                         <button className="ghost act" title="Oxirgi savolni qayta yuborish" onClick={onRetry}><Icon name="refresh" size={14} /> Qayta soʻrash</button>
                       )}

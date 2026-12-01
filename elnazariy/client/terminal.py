@@ -35,6 +35,8 @@ Elnazariy — yordam
   /model NOM       modelni almashtirish, masalan /model qwen3.5:4b
   /skill NOM       keyingi xabarda shu skilldan foydalanish
   /xotira          doimiy xotirani koʻrsatish
+  /yaxshi          oxirgi javobga 👍 (yaxshi javoblar oʻqitish uchun yigʻiladi)
+  /yomon [IZOH]    oxirgi javobga 👎, masalan /yomon fayl ish stoliga emas, boshqa joyga yozildi
   /papka           joriy ish papkasi
   /chiqish         chiqish (yoki Ctrl+D)
 @fayl — faylni biriktirish (rasm boʻlsa model koʻradi): masalan  @skrinshot.png bu xato nima?
@@ -43,7 +45,7 @@ Esc yoki Ctrl+C — joriy javobni toʻxtatish. Shift+Tab — avto-ruxsatni almas
 Ruxsat soʻralganda: 1 — ha, 2 — shu suhbatda doim, 3 — yoʻq; ↑↓ Enter."""
 
 MARK = {"kutilmoqda": "☐", "bajarilmoqda": "◐", "bajarildi": "☑"}
-COMMANDS = ["/yordam", "/yangi", "/avto", "/model", "/skill", "/xotira", "/papka", "/chiqish"]
+COMMANDS = ["/yordam", "/yangi", "/avto", "/model", "/skill", "/xotira", "/yaxshi", "/yomon", "/papka", "/chiqish"]
 _STOP_SPIN = {"text", "tool_start", "approval", "todo", "step", "done", "error", "settings"}
 _WRITES = re.compile(r"write|edit|append|create|save|export|pptx|pdf", re.IGNORECASE)
 
@@ -534,6 +536,20 @@ async def _create_session(base: str, workspace: Path) -> str:
         return sid
 
 
+async def send_feedback(base: str, session_id: str, rating: int, comment: str = "") -> str:
+    """Oxirgi javobni baholaydi; foydalanuvchiga ko'rsatiladigan xabar qaytaradi."""
+    try:
+        async with httpx.AsyncClient(timeout=10) as http:
+            r = await http.post(f"{base}/api/feedback/{session_id}", json={"rating": rating, "comment": comment})
+    except httpx.HTTPError as e:
+        return f"Baho yuborilmadi: {e}"
+    if r.status_code == 404:
+        return "Hali baholanadigan javob yoʻq."
+    if r.status_code != 200:
+        return f"Baho yuborilmadi (xato {r.status_code})."
+    return "👍 Rahmat, yaxshi javob sifatida saqlandi." if rating > 0 else "👎 Rahmat, xato sifatida saqlandi."
+
+
 async def cleanup_empty_session(base: str, session_id: str, sent_any: bool) -> None:
     """Hech narsa yozilmagan terminal suhbati ro'yxatni ifloslantirmasin."""
     if sent_any:
@@ -664,6 +680,10 @@ async def run_terminal(base: str, session_id: str, home: Path) -> None:
                         elif name == "xotira":
                             f = home / "memory.md"
                             console.print(f.read_text(encoding="utf-8") if f.is_file() else "(xotira boʻsh)")
+                        elif name in ("yaxshi", "yomon"):
+                            note = await send_feedback(base, sess["id"], 1 if name == "yaxshi" else -1,
+                                                       arg if name == "yomon" else "")
+                            console.print(Text(note, style="dim"))
                         elif name == "papka":
                             console.print(f"📁 {sess['workspace']}")
                         else:

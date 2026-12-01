@@ -325,6 +325,7 @@ export function App() {
             items={chat.items}
             onDecide={(id, allow, always) => { send({ type: "approve", id, allow, always }); dispatch({ type: "local_decided", id, allow }); }}
             onOpenFile={setPreviewPath}
+            sessionId={current?.id}
             busy={chat.busy}
             onRetry={() => send({ type: "command", name: "retry" })}
             speaker={{ available: mic.ttsAvailable, playing: speaker.playing, loading: speaker.loading, speak: speaker.speak }}

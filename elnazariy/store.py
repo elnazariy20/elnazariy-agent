@@ -38,6 +38,20 @@ CREATE TABLE IF NOT EXISTS reminders (
     fired REAL,
     cancelled INTEGER DEFAULT 0
 );
+-- 👍/👎 baholar: keyinchalik eval va o'qitish (fine-tuning) uchun ma'lumotlar to'plami.
+-- Suhbatga FK yo'q: suhbat o'chirilsa ham baholangan namuna saqlanib qoladi (savol/javob nusxasi shu yerda).
+CREATE TABLE IF NOT EXISTS feedback (
+    session_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    rating INTEGER NOT NULL,
+    comment TEXT NOT NULL DEFAULT '',
+    question TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    trajectory TEXT NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    created REAL NOT NULL,
+    PRIMARY KEY (session_id, seq)
+);
 """
 _REMINDER_COLS = "id, session_id, due, text, created, fired, cancelled"
 
@@ -138,6 +152,44 @@ class SessionStore:
         with self._conn() as c:
             c.execute("DELETE FROM messages WHERE session_id=?", (session_id,))
             c.execute("DELETE FROM sessions WHERE id=?", (session_id,))
+
+    # ---------- 👍/👎 baholar ----------
+    def set_feedback(self, session_id: str, rating: int, text: str | None = None, comment: str = "",
+                     model: str = "") -> dict | None:
+        """Javobni baholaydi (1 = 👍, -1 = 👎, 0 = bahoni olib tashlash).
+
+        text berilsa — shu matnli oxirgi javob, aks holda suhbatdagi oxirgi javob. Topilmasa None."""
+        if rating not in (-1, 0, 1):
+            raise ValueError("rating -1, 0 yoki 1 boʻlishi kerak")
+        msgs = self.messages(session_id)
+        want = text.strip() if text is not None else None
+        idx = next((i for i in range(len(msgs) - 1, -1, -1)
+                    if msgs[i].get("role") == "assistant" and str(msgs[i].get("content") or "").strip()
+                    and (want is None or str(msgs[i]["content"]).strip() == want)), None)
+        if idx is None:
+            return None
+        with self._conn() as c:
+            if rating == 0:
+                c.execute("DELETE FROM feedback WHERE session_id=? AND seq=?", (session_id, idx))
+                return {"seq": idx, "rating": 0}
+            q = next((i for i in range(idx, -1, -1) if msgs[i].get("role") == "user"), 0)
+            traj = [{k: v for k, v in m.items() if k != "retry"} for m in msgs[q:idx + 1]]
+            row = (session_id, idx, rating, comment.strip()[:2000], str(msgs[q].get("content", "")),
+                   str(msgs[idx]["content"]), json.dumps(traj, ensure_ascii=False), model, time.time())
+            c.execute("INSERT OR REPLACE INTO feedback VALUES (?,?,?,?,?,?,?,?,?)", row)
+        return {"seq": idx, "rating": rating, "comment": row[3]}
+
+    def feedback(self, session_id: str | None = None) -> list[dict]:
+        """Baholar (session_id berilmasa — hammasi, eskisi birinchi)."""
+        sql = "SELECT session_id, seq, rating, comment, question, answer, trajectory, model, created FROM feedback"
+        args: tuple = ()
+        if session_id is not None:
+            sql += " WHERE session_id=?"
+            args = (session_id,)
+        with self._conn() as c:
+            rows = c.execute(sql + " ORDER BY created", args).fetchall()
+        return [{"session_id": r[0], "seq": r[1], "rating": r[2], "comment": r[3], "question": r[4], "answer": r[5],
+                 "trajectory": json.loads(r[6]), "model": r[7], "created": r[8]} for r in rows]
 
     # ---------- eslatmalar ----------
     @staticmethod

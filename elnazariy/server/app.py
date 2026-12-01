@@ -583,6 +583,36 @@ def create_app(settings: Settings, store: SessionStore, agent_factory, registry=
         ok, answer = await hub.run_turn(rt, text)
         return {"ok": ok, "text": answer, "session_id": s.id}
 
+    # ---------- 👍/👎 baholar (eval va o'qitish uchun ma'lumot) ----------
+    @app.post("/api/feedback/{sid}")
+    def set_feedback(sid: str, body: dict):
+        if store.get(sid) is None:
+            raise HTTPException(404, "Suhbat topilmadi")
+        try:
+            rating = int(body.get("rating", 0))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "rating son boʻlishi kerak") from None
+        text = body.get("text")
+        rt = hub.runtimes.get(sid)
+        model = (rt.settings.model if rt is not None else settings.model) or ""
+        try:
+            res = store.set_feedback(sid, rating, None if text is None else str(text),
+                                     str(body.get("comment") or ""), model)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        if res is None:
+            raise HTTPException(404, "Baholanadigan javob topilmadi")
+        return res
+
+    @app.get("/api/feedback/{sid}")
+    def get_feedback(sid: str):
+        return [{"seq": f["seq"], "rating": f["rating"], "comment": f["comment"], "answer": f["answer"]}
+                for f in store.feedback(sid)]
+
+    @app.get("/api/feedback")
+    def all_feedback():
+        return store.feedback()
+
     # ---------- ovoz: mikrofon (STT) va ovozli javob (TTS) ----------
     @app.get("/api/voice/status")
     def voice_status():
