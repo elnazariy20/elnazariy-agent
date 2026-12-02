@@ -82,3 +82,16 @@ def test_move_path_outside_workspace_refused(tmp_path):
 
 def test_move_targets_for_undo():
     assert files_mod._move_targets({"paths": ["h/a.pdf"], "dest": "h/arxiv"})[0].replace("\\", "/") == "h/arxiv/a.pdf"
+
+
+def test_move_path_refuses_dangling_link_at_target(tmp_path):
+    import os
+    ws = tmp_path / "ws"
+    (ws / "arxiv").mkdir(parents=True)
+    (ws / "a.txt").write_text("1")
+    try:
+        os.symlink(tmp_path / "tashqari.txt", ws / "arxiv" / "a.txt")
+    except OSError:
+        pytest.skip("symlink yaratish ruxsati yoʻq")
+    r = files_mod.move_path(_Ctx(ws), ["a.txt"], "arxiv")
+    assert not r.ok and (ws / "a.txt").exists() and not (tmp_path / "tashqari.txt").exists()

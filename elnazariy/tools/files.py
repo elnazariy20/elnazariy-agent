@@ -400,6 +400,8 @@ def _move_targets(kw: dict) -> list[str]:
 def move_path(ctx, paths: list[str], dest: str) -> ToolResult:
     import shutil
 
+    from elnazariy.tools.trash import _is_link
+
     if isinstance(paths, str):
         paths = [paths]
     if not paths:
@@ -416,10 +418,14 @@ def move_path(ctx, paths: list[str], dest: str) -> ToolResult:
             return ToolResult(False, f"{raw} — papka; move_path faqat fayllarni koʻchiradi "
                                      "(papka uchun run_command Move-Item). Hech narsa koʻchirilmadi.")
         t = d / s.name
+        if _is_link(s) or (os.path.lexists(d) and _is_link(d)):
+            return ToolResult(False, f"{raw}: havola (symlink/junction) koʻchirilmaydi. Hech narsa koʻchirilmadi.")
         if s.resolve() == t.resolve():
             return ToolResult(False, f"{raw} allaqachon {dest} ichida.")
-        if t.exists() or any(t == x for _, x in plan):
+        if os.path.lexists(t) or any(t == x for _, x in plan):
             return ToolResult(False, f"Manzilda {s.name} allaqachon bor. Hech narsa koʻchirilmadi.")
+        if resolve_path(str(t), ctx.workspace, write=True) != t:
+            return ToolResult(False, f"{dest}: manzil yoʻli ruxsat etilmagan. Hech narsa koʻchirilmadi.")
         plan.append((s, t))
     d.mkdir(parents=True, exist_ok=True)
     done = []
