@@ -591,3 +591,14 @@ async def test_word_convert_default_output_is_checkpointed(settings, ws, bin_):
     assert (ws / "x_lotin.docx").read_bytes() != old
     assert (await reg.call("undo_changes", {}, _ctx(settings, ws, "t2"))).ok
     assert (ws / "x_lotin.docx").read_bytes() == old
+
+
+async def test_move_path_is_undoable(settings, ws, bin_):
+    (ws / "h").mkdir()
+    (ws / "h" / "a.pdf").write_bytes(b"pdf-a")
+    reg = _registry()
+    res = await reg.call("move_path", {"paths": ["h/a.pdf"], "dest": "h/arxiv"}, _ctx(settings, ws, "t1"))
+    assert res.ok and not (ws / "h" / "a.pdf").exists() and (ws / "h" / "arxiv" / "a.pdf").exists()
+    res = await reg.call("undo_changes", {}, _ctx(settings, ws, "t2"))
+    assert res.ok, res.output
+    assert (ws / "h" / "a.pdf").read_bytes() == b"pdf-a" and not (ws / "h" / "arxiv" / "a.pdf").exists()

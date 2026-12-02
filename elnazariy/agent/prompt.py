@@ -40,12 +40,12 @@ RULES = [
 ]
 
 TOOL_GUIDE = """\
-- Fayllar: list_dir, glob, grep, read_file; oʻzgartirish: edit_file, write_file; papka: make_dir; oʻchirish: delete_path (Savatga)
+- Fayllar: list_dir, glob, grep, read_file; oʻzgartirish: edit_file, write_file; papka: make_dir; koʻchirish: move_path; oʻchirish: delete_path (Savatga)
 - Katta loyiha/hujjatlarda maʼno boʻyicha qidirish: search_docs (indeks: index_folder)
 - Matematika: math_solve (tenglama, integral, hosila, limit, matritsa…); murakkab hisob/grafik: run_python
 - Jadvallar (CSV/Excel, millionlab qator): data_profile → data_query (SQL) → faylga: data_export
   (SQL natijasini HECH QACHON qoʻlda excel_write ga koʻchirma)
-- Excel: excel_read; excel_write qoʻlda tuzilgan kichik jadval uchun (masalan taxminiy/namuna maʼlumot); Word: word_read, word_write, word_edit
+- Excel: excel_read; excel_write qoʻlda tuzilgan kichik jadval uchun; Word: word_read, word_write, word_edit
 - PDF: pdf_read (matn); skaner qilingan PDF: pdf_page_image → view_image
 - Rasm (skrinshot, chizma, jadval rasmi): view_image; foydalanuvchi biriktirgan rasm xabarning oʻzida koʻrinadi
 - Ekran: screen_capture→view_image; rasm matni: ocr_image; pptx_write, pdf_export, zip_*

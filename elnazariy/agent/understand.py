@@ -112,8 +112,7 @@ def annotate(text: str) -> str:
         hints.append(f"Ish stoli yoʻli: {desktop_dir()} — yaratiladigan narsa aynan shu papka ichida boʻlsin "
                      "(toʻliq yoʻl bilan)")
     if _MOVE.search(text) and not _COPY.search(text):
-        hints.append("Fayllarni KOʻCHIRISH kerak (Move-Item), nusxa emas: asl joyida qolmasin; "
-                     "oxirida asl joyda qolmaganini tekshir")
+        hints.append("Fayllarni KOʻCHIRISH kerak: move_path ishlat (nusxa emas, asl joyida qolmasin)")
     names = [n for n in _NAMED.findall(fixed or text) if n.lower() not in ("shu", "bu", "u")]
     if names:
         hints.append("Nom harfma-harf aynan shunday boʻlsin: " + ", ".join(f"«{n}»" for n in names))

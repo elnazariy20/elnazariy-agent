@@ -380,3 +380,54 @@ def make_dir(ctx, path: str) -> ToolResult:
     p.mkdir(parents=True, exist_ok=True)
     name = rel(p, ctx.workspace)
     return ToolResult(True, f"{'Allaqachon bor' if existed else 'Yaratildi'}: {name}/", files=[name])
+
+
+def _move_targets(kw: dict) -> list[str]:
+    """undo uchun: manzildagi yangi fayllar ham checkpointga tushsin (undo ularni olib tashlaydi)."""
+    src = kw.get("paths") or []
+    src = [src] if isinstance(src, str) else list(src)
+    dest = str(kw.get("dest") or "")
+    return [os.path.join(dest, Path(str(s)).name) for s in src if dest]
+
+
+@tool(
+    "move_path",
+    "Fayllarni papkaga koʻchiradi (asli oʻchadi, nusxa emas).",
+    risk="write",
+    params={"paths": "fayllar", "dest": "papka"},
+    targets=_move_targets,
+)
+def move_path(ctx, paths: list[str], dest: str) -> ToolResult:
+    import shutil
+
+    if isinstance(paths, str):
+        paths = [paths]
+    if not paths:
+        return ToolResult(False, "Yoʻllar koʻrsatilmagan")
+    d = resolve_path(dest, ctx.workspace, write=True)
+    if d.exists() and not d.is_dir():
+        return ToolResult(False, f"Manzil papka emas: {dest}")
+    plan: list[tuple[Path, Path]] = []
+    for raw in paths:
+        s = resolve_path(raw, ctx.workspace, write=True)
+        if not s.exists():
+            return ToolResult(False, f"Topilmadi: {raw}. Hech narsa koʻchirilmadi.")
+        if s.is_dir():
+            return ToolResult(False, f"{raw} — papka; move_path faqat fayllarni koʻchiradi "
+                                     "(papka uchun run_command Move-Item). Hech narsa koʻchirilmadi.")
+        t = d / s.name
+        if s.resolve() == t.resolve():
+            return ToolResult(False, f"{raw} allaqachon {dest} ichida.")
+        if t.exists() or any(t == x for _, x in plan):
+            return ToolResult(False, f"Manzilda {s.name} allaqachon bor. Hech narsa koʻchirilmadi.")
+        plan.append((s, t))
+    d.mkdir(parents=True, exist_ok=True)
+    done = []
+    for s, t in plan:
+        shutil.move(str(s), str(t))
+        done.append(rel(t, ctx.workspace))
+    left = [rel(s, ctx.workspace) for s, _ in plan if s.exists()]
+    msg = f"Koʻchirildi ({len(done)}): " + ", ".join(done) + f" → {rel(d, ctx.workspace)}/"
+    if left:
+        return ToolResult(False, msg + "; asl joyda qoldi: " + ", ".join(left), files=done)
+    return ToolResult(True, msg + " (asl joyda qolmadi)", files=done)

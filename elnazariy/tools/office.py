@@ -159,8 +159,8 @@ def write_dataframe_xlsx(df, path: Path, sheet: str = "Natija") -> None:
     "excel_write",
     "Excel varagʻiga QOʻLDA tuzilgan kichik jadval yozadi (fayl/SQL natijasi uchun data_export ni ishlat). "
     "Fayl boʻlmasa yaratadi; shu varaq qayta yoziladi, boshqalari saqlanadi. "
-    "Qoʻshish ('yana N ta'): append=true va faqat YANGI qatorlar. Raqam/sanalar avtomatik turga oʻgiriladi; "
-    "sarlavha qalin, qotirilgan, filtrli. formulas: {\"D2\": \"=B2*C2\"}. Yozilgach fayl tekshiriladi.",
+    "Qoʻshish ('yana N ta'): append=true va faqat YANGI qatorlar. "
+    "formulas: {\"D2\": \"=B2*C2\"}.",
     risk="write",
     params={
         "path": "fayl.xlsx",
